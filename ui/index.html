@@ -1,0 +1,806 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>EcoFlow Desk</title>
+<style>
+/* Цвета задаёт тема (applyTheme в скрипте); здесь — значения темы «Ночь» до загрузки */
+:root {
+  --bg: #0d1220; --text: #e6e9f2; --top: #0e1424; --bottom: #0a0e1a;
+  --blob1: rgba(72,112,220,.26); --blob2: rgba(130,90,210,.22); --blob3: rgba(40,170,160,.10);
+  --accent: #5b8def; --accent-rgb: 91,141,239; --accent-ink: #8fb2f5;
+  --done: #3fb98a; --done-rgb: 63,185,138;
+  --late: #e0697a; --late-rgb: 224,105,122;
+  --warn: #d9a83c; --warn-rgb: 217,168,60;
+  --recv: #9a8ce0; --p75: #e2873a;
+  --ink-rgb: 220,226,240; --base-rgb: 24,30,48;
+  --glass: rgba(255,255,255,.055); --surface: rgba(255,255,255,.04); --surface-hover: rgba(255,255,255,.08);
+  --edge: rgba(255,255,255,.12); --edge-soft: rgba(255,255,255,.07); --well: rgba(255,255,255,.06);
+  --field: rgba(0,0,0,.22); --shine: rgba(255,255,255,.06); --drop: rgba(0,0,0,.6);
+  --muted: rgba(var(--ink-rgb), .62); --faint: rgba(var(--ink-rgb), .4);
+  --radius: 14px; --tb-h: 36px;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; }
+body {
+  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; font-size: 13px;
+  color: var(--text); background: var(--bg); -webkit-font-smoothing: antialiased; user-select: none;
+}
+body.light { color-scheme: light; }
+body.fade, body.fade * { transition: background-color .4s, color .4s, border-color .4s !important; }
+button, input, select { font: inherit; color: inherit; }
+button:focus { outline: none; }
+button:focus-visible { outline: 2px solid rgba(var(--accent-rgb), .7); outline-offset: 1px; }
+.hidden, .off-pref { display: none !important; }
+.muted { color: var(--muted); } .small { font-size: 12px; }
+
+.bg { position: fixed; inset: 0; z-index: 0; pointer-events: none;
+  background:
+    radial-gradient(60% 45% at 12% 0%, var(--blob1), transparent 70%),
+    radial-gradient(55% 40% at 100% 100%, var(--blob2), transparent 70%),
+    radial-gradient(40% 30% at 90% 10%, var(--blob3), transparent 70%),
+    linear-gradient(170deg, var(--top), var(--bottom)); }
+
+.glass { position: relative; background: var(--glass); border: 1px solid var(--edge); border-radius: var(--radius);
+  box-shadow: inset 0 1px 0 var(--shine), 0 12px 32px -16px var(--drop); }
+
+/* ===== заголовок окна ===== */
+.titlebar { position: relative; z-index: 5; height: var(--tb-h); display: flex; align-items: center; gap: 9px; padding-left: 12px; }
+.tb-logo { width: 20px; height: 20px; flex: none; }
+.tb-title { font-weight: 650; font-size: 13px; white-space: nowrap; }
+.tb-unit { color: var(--faint); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tb-drag { flex: 1; align-self: stretch; }
+.tb-btns { display: flex; align-self: stretch; }
+.tb-btns button { width: 38px; border: 0; background: transparent; color: var(--muted); cursor: pointer;
+  font-family: "Segoe Fluent Icons", "Segoe MDL2 Assets"; font-size: 10.5px; transition: background .15s, color .15s; }
+.tb-btns button:hover { background: var(--surface-hover); color: var(--text); }
+.tb-btns button.on { color: var(--accent); }
+.tb-btns button.close:hover { background: #c42b1c; color: #fff; }
+
+.dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--faint); }
+.dot.online { background: var(--done); box-shadow: 0 0 0 3px rgba(var(--done-rgb), .18); }
+.dot.connecting { background: var(--warn); animation: pulse 1.2s ease-in-out infinite; }
+.dot.offline, .dot.error { background: var(--late); }
+@keyframes pulse { 50% { opacity: .35; } }
+
+/* ===== основная область ===== */
+.view { position: relative; z-index: 1; height: calc(100vh - var(--tb-h)); overflow-y: auto; overflow-x: hidden;
+  padding: 2px 12px 12px; display: flex; flex-direction: column; gap: 10px; }
+.view::-webkit-scrollbar, .modal-body::-webkit-scrollbar { width: 10px; }
+.view::-webkit-scrollbar-thumb, .modal-body::-webkit-scrollbar-thumb { background: var(--edge); border-radius: 10px; border: 3px solid transparent; background-clip: padding-box; }
+.panel { padding: 14px 15px; }
+.h { margin: 0 0 12px; font-size: 10.5px; font-weight: 650; letter-spacing: .7px; text-transform: uppercase; color: var(--muted);
+  display: flex; align-items: center; gap: 8px; }
+.h .grow { flex: 1; }
+.h .tag { text-transform: none; letter-spacing: 0; font-weight: 600; color: var(--faint); }
+/* сворачиваемые разделы */
+.panel[data-sec] > .h { cursor: pointer; border-radius: 6px; margin: -4px -6px 8px; padding: 4px 6px; }
+.panel[data-sec] > .h:hover { background: var(--surface-hover); }
+.h .chev { width: 14px; height: 14px; flex: none; color: var(--faint); transition: transform .18s; }
+.panel.collapsed > .h { margin-bottom: -4px; }
+.panel.collapsed > .h .chev { transform: rotate(-90deg); }
+.panel.collapsed > .body { display: none; }
+.seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 7px; background: var(--well); }
+.seg button { border: 0; background: none; color: var(--muted); font: inherit; font-size: 10.5px; font-weight: 600; text-transform: none; letter-spacing: 0;
+  padding: 2px 7px; border-radius: 5px; cursor: pointer; }
+.seg button:hover { color: var(--text); }
+.seg button.on { background: rgba(var(--accent-rgb), .22); color: var(--text); }
+
+/* ===== главный блок ===== */
+.hero { display: flex; gap: 16px; align-items: center; padding: 16px; }
+.ring { position: relative; width: 138px; height: 138px; flex: none; }
+.ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+.ring .track { fill: none; stroke: var(--well); stroke-width: 12; }
+.ring .bar { fill: none; stroke-width: 12; stroke-linecap: round; transition: stroke-dashoffset .9s cubic-bezier(.3,1,.4,1), stroke .5s; }
+.ring .center { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; }
+.ring .pct { font-size: 32px; font-weight: 700; letter-spacing: -.5px; line-height: 1; }
+.ring .pct small { font-size: 17px; font-weight: 650; margin-left: 1px; color: var(--muted); }
+.ring .sub { font-size: 11px; color: var(--muted); margin-top: 4px; }
+.ring.charging .bar { filter: drop-shadow(0 0 6px rgba(var(--done-rgb), .45)); }
+.hero-side { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.pill { align-self: flex-start; display: inline-flex; align-items: center; gap: 7px; height: 26px; padding: 0 11px; border-radius: 999px;
+  font-size: 12px; font-weight: 650; border: 1px solid var(--edge); background: var(--surface); }
+.pill.charging, .pill.full { color: var(--done); border-color: rgba(var(--done-rgb), .35); background: rgba(var(--done-rgb), .1); }
+.pill.discharging { color: var(--accent-ink); border-color: rgba(var(--accent-rgb), .35); background: rgba(var(--accent-rgb), .1); }
+.pill.wait { color: var(--warn); border-color: rgba(var(--warn-rgb), .35); background: rgba(var(--warn-rgb), .1); }
+.pill.bad { color: var(--late); border-color: rgba(var(--late-rgb), .35); background: rgba(var(--late-rgb), .1); }
+.pill svg { width: 13px; height: 13px; fill: currentColor; }
+.eta { font-size: 21px; font-weight: 650; line-height: 1.15; }
+.eta-sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
+.energy { color: var(--muted); font-size: 12px; }
+.energy b { color: var(--text); font-weight: 650; }
+
+/* ===== плитки ===== */
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); gap: 8px; }
+.kpi { padding: 10px 12px; min-width: 0; }
+.kpi .lbl { font-size: 11.5px; color: var(--muted); display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.kpi .lbl i { width: 7px; height: 7px; border-radius: 2px; display: inline-block; flex: none; }
+.kpi .val { margin-top: 4px; font-size: 21px; font-weight: 700; letter-spacing: -.3px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.kpi .val small { font-size: 12px; font-weight: 600; color: var(--muted); margin-left: 3px; }
+.kpi .val.none { font-size: 15px; color: var(--faint); font-weight: 600; padding-top: 4px; }
+.c-in { color: var(--done); } .c-out { color: var(--accent-ink); } .c-sun { color: var(--warn); } .c-grid { color: var(--recv); }
+
+/* ===== порты ===== */
+.rows { display: flex; flex-direction: column; gap: 9px; }
+.row { display: grid; grid-template-columns: 92px 1fr 62px; align-items: center; gap: 10px; }
+.row .name { font-size: 12.5px; text-align: right; white-space: nowrap; }
+.row .name.off { color: var(--faint); }
+.row .meter { position: relative; height: 12px; border-radius: 3px; background: var(--well); overflow: hidden; }
+.row .meter span { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3px; width: 0; transition: width .8s cubic-bezier(.3,1,.4,1); }
+.row .w { font-size: 12.5px; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.row .w small { color: var(--muted); font-weight: 500; margin-left: 2px; }
+.row .note { grid-column: 2 / 4; margin-top: -5px; font-size: 11px; color: var(--faint); }
+.row .note b { color: var(--muted); font-weight: 650; }
+.sep { height: 1px; background: var(--edge-soft); margin: 2px 0; }
+
+/* ===== график ===== */
+.chart { position: relative; height: 128px; }
+.chart svg { width: 100%; height: 100%; display: block; overflow: visible; }
+.chart .grid line { stroke: var(--edge-soft); stroke-width: 1; }
+.chart .grid text { fill: var(--faint); font-size: 9.5px; }
+.chart .empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--faint); font-size: 12px; }
+.legend { display: flex; gap: 14px; margin-top: 8px; font-size: 11px; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 9px; height: 9px; border-radius: 2px; display: inline-block; }
+.legend i.line { height: 2px; border-radius: 1px; }
+.chart .cursor { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 2 2; }
+.chart .now { stroke: var(--faint); stroke-width: 1; stroke-dasharray: 1 3; }
+.chart .limit { stroke: var(--late); stroke-width: 1; stroke-dasharray: 4 4; opacity: .6; }
+.tip { position: absolute; top: 4px; z-index: 3; pointer-events: none; padding: 6px 8px; border-radius: 8px; font-size: 11px; min-width: 120px;
+  background: color-mix(in srgb, var(--bg) 88%, transparent); border: 1px solid var(--edge); box-shadow: 0 6px 18px var(--drop); backdrop-filter: blur(8px); }
+.tip b { display: block; margin-bottom: 3px; font-size: 11px; color: var(--muted); font-weight: 600; }
+.tip div { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.tip div span { margin-left: auto; padding-left: 10px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.tip i, .lg i, .ev i, .sw { width: 8px; height: 8px; border-radius: 2px; display: inline-block; flex: none; }
+.info { margin: -2px 0 8px; font-size: 12px; color: var(--muted); line-height: 1.4; }
+.info b { color: var(--text); }
+.gridbar { height: 46px; position: relative; }
+.gridbar svg { width: 100%; height: 100%; display: block; }
+.gridbar .grid line { stroke: var(--edge); } .gridbar .grid text { fill: var(--faint); font-size: 9.5px; }
+.g-on { fill: var(--done); opacity: .75; } .g-off { fill: var(--late); background: var(--late); } .g-na { fill: var(--well); }
+.stats.four { grid-template-columns: repeat(2, 1fr); margin-top: 8px; }
+.stats.four .stat b { font-size: 13px; } .stat b small { white-space: nowrap; }
+.stat span .sw { margin-right: 5px; vertical-align: 0; }
+.events { margin-top: 8px; display: grid; gap: 3px; }
+.ev { display: flex; align-items: center; gap: 8px; font-size: 12px; padding: 4px 8px; border-radius: 7px; background: var(--surface); font-variant-numeric: tabular-nums; }
+.ev span { margin-left: auto; color: var(--muted); } .ev.muted { color: var(--faint); }
+.chart.tall { height: 130px; }
+.load { display: grid; grid-template-columns: 120px 1fr; gap: 14px; align-items: center; }
+.load svg { width: 120px; height: 120px; display: block; }
+.load .big { fill: var(--text); font-size: 22px; font-weight: 700; } .load .small { fill: var(--muted); font-size: 10px; }
+.lg { display: grid; grid-template-columns: 10px 1fr auto 34px; gap: 2px 8px; align-items: center; font-size: 12px; padding: 3px 0; }
+.lg b { font-variant-numeric: tabular-nums; font-weight: 650; } .lg b small { color: var(--muted); font-weight: 500; font-size: 10.5px; margin-left: 2px; }
+.lg em { font-style: normal; color: var(--muted); text-align: right; font-size: 11px; }
+.lg u { grid-column: 2 / -1; text-decoration: none; color: var(--faint); font-size: 10.5px; margin-top: -3px; }
+.lg-h { margin: 6px 0 2px; font-size: 10px; letter-spacing: .6px; text-transform: uppercase; color: var(--faint); font-weight: 650; }
+
+/* ===== батарея ===== */
+.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.stat { padding: 8px 10px; border-radius: 9px; background: var(--surface); border: 1px solid var(--edge-soft); min-width: 0; }
+.stat span { display: block; color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stat b { display: block; margin-top: 2px; font-size: 14.5px; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.stat b small { color: var(--muted); font-weight: 500; font-size: 11px; margin-left: 2px; }
+
+.foot { display: flex; align-items: center; gap: 8px; color: var(--faint); font-size: 11px; padding: 0 4px; }
+.foot .grow { flex: 1; }
+
+/* ===== кнопки ===== */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 34px; padding: 0 14px; border-radius: 8px; cursor: pointer;
+  background: var(--surface-hover); border: 1px solid var(--edge); transition: background .15s, border-color .15s; white-space: nowrap; }
+.btn:hover { border-color: rgba(var(--accent-rgb), .5); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 650; }
+.btn.primary:hover { filter: brightness(1.08); }
+.btn-new { position: relative; display: inline-flex; align-items: center; gap: 10px; height: 42px; padding: 0 18px 0 5px; border-radius: 999px;
+  cursor: pointer; font-weight: 650; color: var(--text); border: 1px solid rgba(var(--done-rgb), .45);
+  background: linear-gradient(180deg, rgba(var(--done-rgb), .32), rgba(var(--done-rgb), .14));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.16), inset 0 -1px 0 rgba(0,0,0,.2), 0 10px 22px -8px var(--drop);
+  transition: transform .15s, background .25s; }
+.btn-new:hover { background: linear-gradient(180deg, rgba(var(--done-rgb), .42), rgba(var(--done-rgb), .2)); }
+.btn-new:active { transform: scale(.98); }
+.orb { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center;
+  background: radial-gradient(circle at 35% 28%, color-mix(in srgb, var(--done) 62%, white), var(--done) 58%, color-mix(in srgb, var(--done) 75%, black));
+  box-shadow: inset 0 1px 1px rgba(255,255,255,.5), inset 0 -2px 4px rgba(0,0,0,.25), 0 2px 6px rgba(0,0,0,.35); }
+.orb svg { width: 15px; height: 15px; fill: none; stroke: rgba(0,0,0,.65); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+.welcome { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 12px; padding: 30px 24px; }
+.welcome h2 { margin: 6px 0 0; font-size: 19px; font-weight: 650; }
+.welcome p { margin: 0; color: var(--muted); line-height: 1.5; max-width: 320px; }
+.banner { padding: 10px 12px; border-radius: 10px; font-size: 12px; line-height: 1.45;
+  color: var(--late); background: rgba(var(--late-rgb), .1); border: 1px solid rgba(var(--late-rgb), .3); }
+
+/* ===== настройки ===== */
+.modal-bg { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 12px;
+  background: rgba(var(--base-rgb), .45); backdrop-filter: blur(6px); animation: fade .2s ease; }
+@keyframes fade { from { opacity: 0; } }
+.modal { width: 100%; max-width: 416px; max-height: calc(100vh - 24px); display: flex; flex-direction: column;
+  background: rgba(var(--base-rgb), .96); animation: pop .3s cubic-bezier(.2,1.2,.3,1); }
+@keyframes pop { from { transform: translateY(12px) scale(.97); opacity: 0; } }
+.modal-head { padding: 16px 18px 0; }
+.modal h3 { margin: 0 0 12px; font-size: 16px; font-weight: 650; }
+.tabs { display: flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--field); border: 1px solid var(--edge-soft); }
+.tabs button { flex: 1 1 auto; padding: 0 8px; white-space: nowrap; height: 30px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); cursor: pointer; font-weight: 600; font-size: 12.5px; }
+.tabs button:hover { color: var(--text); }
+.tabs button.active { background: rgba(var(--accent-rgb), .18); color: var(--text); box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb), .35); }
+.modal-body { padding: 14px 18px 4px; overflow-y: auto; min-height: 0; }
+.modal .hint { margin: 0 0 14px; color: var(--muted); font-size: 12px; line-height: 1.45; }
+.field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 11px; }
+.field label { font-size: 11.5px; color: var(--muted); }
+.field input, .field select { height: 36px; padding: 0 11px; border-radius: 8px; border: 1px solid var(--edge); background: var(--field);
+  outline: 0; transition: border-color .15s; user-select: text; }
+.field input:focus, .field select:focus { border-color: rgba(var(--accent-rgb), .7); }
+.field select option { background: rgb(var(--base-rgb)); }
+.modal-foot { display: flex; gap: 8px; justify-content: flex-end; padding: 12px 18px 16px; border-top: 1px solid var(--edge-soft); }
+
+.sub-h { font-size: 10.5px; font-weight: 650; letter-spacing: .7px; text-transform: uppercase; color: var(--muted); margin: 4px 0 8px; }
+.themes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 14px; }
+.theme { display: block; width: 100%; padding: 0; border: 1px solid var(--edge); border-radius: 10px; overflow: hidden; cursor: pointer; background: none; text-align: left; transition: transform .15s, border-color .15s; }
+.theme:hover { transform: translateY(-1px); border-color: rgba(var(--accent-rgb), .5); }
+.theme.active { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(var(--accent-rgb), .35); }
+.theme .pv { display: block; height: 42px; position: relative; }
+.theme .pv i { position: absolute; left: 7px; right: 7px; bottom: 7px; height: 13px; border-radius: 4px; border: 1px solid rgba(255,255,255,.14); }
+.theme .pv b { position: absolute; left: 11px; bottom: 11px; height: 5px; width: 45%; border-radius: 3px; }
+.theme .pv s { position: absolute; top: 7px; right: 7px; width: 7px; height: 7px; border-radius: 50%; }
+.theme .nm { display: block; padding: 5px 7px 6px; font-size: 11px; font-weight: 600; color: var(--text); background: var(--surface); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.checks { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 10px; margin-bottom: 12px; }
+.check { display: flex; align-items: center; gap: 9px; padding: 6px 4px; border-radius: 7px; cursor: pointer; font-size: 12.5px; }
+.check:hover { background: var(--surface); }
+.check input { display: none; }
+.check .box { width: 30px; height: 18px; border-radius: 999px; flex: none; position: relative; background: var(--well); border: 1px solid var(--edge); transition: background .2s, border-color .2s; }
+.check .box::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--faint); transition: left .25s cubic-bezier(.3,1.4,.5,1), background .2s; }
+.check input:checked + .box { background: rgba(var(--accent-rgb), .35); border-color: rgba(var(--accent-rgb), .7); }
+.check input:checked + .box::after { left: 14px; background: var(--accent); }
+.link { border: 0; background: none; color: var(--accent-ink); cursor: pointer; font-size: 12px; padding: 0; }
+
+/* ===== компактный режим ===== */
+body.compact { --tb-h: 30px; }
+body.compact .tb-unit, body.compact .full-only { display: none !important; }
+body.compact .view { padding: 0 10px 10px; overflow: hidden; }
+body.compact .hero { padding: 10px 14px; gap: 14px; height: 100%; }
+body.compact .ring { width: 104px; height: 104px; }
+body.compact .ring .pct { font-size: 25px; }
+body.compact .ring .pct small { font-size: 14px; }
+body.compact .ring .sub { display: none; }
+body.compact .hero-side { gap: 6px; }
+body.compact .eta { font-size: 15px; }
+body.compact .energy { display: none; }
+.mini-io { display: none; gap: 14px; font-variant-numeric: tabular-nums; }
+body.compact .mini-io { display: flex; }
+.mini-io div { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.mini-io b { display: block; font-size: 17px; font-weight: 700; }
+.mini-io b small { font-size: 11px; font-weight: 600; color: var(--muted); margin-left: 2px; }
+</style>
+</head>
+<body>
+<div class="bg" aria-hidden="true"></div>
+<svg width="0" height="0" style="position:absolute"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1">
+  <stop offset="0" style="stop-color:var(--accent)"/><stop offset="1" style="stop-color:var(--done)"/></linearGradient></defs></svg>
+
+<header class="titlebar">
+  <svg class="tb-logo pywebview-drag-region" viewBox="0 0 24 24" aria-hidden="true">
+    <rect x="1" y="1" width="22" height="22" rx="6" fill="url(#lg)"/>
+    <path d="M13.2 4.5 7.4 13.1h4.1l-1 6.4 5.9-8.7h-4.1z" fill="#0d1220"/>
+  </svg>
+  <div class="tb-title pywebview-drag-region">EcoFlow DELTA 2</div>
+  <div class="dot connecting" id="dot" title=""></div>
+  <div class="tb-unit pywebview-drag-region" id="tbUnit"></div>
+  <div class="tb-drag pywebview-drag-region"></div>
+  <div class="tb-btns">
+    <button id="bSettings" title="Настройки" class="full-only">&#xE713;</button>
+    <button id="bPin" title="Поверх всех окон">&#xE718;</button>
+    <button id="bCompact" title="Мини-виджет">&#xE73F;</button>
+    <button id="bMin" title="Свернуть в область уведомлений">&#xE921;</button>
+    <button id="bClose" class="close" title="Закрыть">&#xE8BB;</button>
+  </div>
+</header>
+
+<main class="view" id="view">
+  <section class="welcome hidden" id="welcome">
+    <svg width="64" height="64" viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="1" y="1" width="22" height="22" rx="6" fill="url(#lg)"/>
+      <path d="M13.2 4.5 7.4 13.1h4.1l-1 6.4 5.9-8.7h-4.1z" fill="#0d1220"/>
+    </svg>
+    <h2>Подключите DELTA 2</h2>
+    <p>Нужны логин и пароль от приложения EcoFlow и серийный номер станции — данные идут через облако EcoFlow, как в приложении на телефоне.</p>
+    <button class="btn-new" id="bSetup"><span class="orb"><svg viewBox="0 0 24 24"><path d="M12 6.5v11M6.5 12h11"/></svg></span>Настроить подключение</button>
+  </section>
+
+  <section id="dash" class="hidden" style="display:contents">
+    <div class="banner hidden full-only" id="banner"></div>
+
+    <div class="glass hero" id="hero">
+      <div class="ring" id="ring">
+        <svg viewBox="0 0 140 140">
+          <circle class="track" cx="70" cy="70" r="62"/>
+          <circle class="bar" id="ringBar" cx="70" cy="70" r="62" stroke-dasharray="389.56" stroke-dashoffset="389.56"/>
+        </svg>
+        <div class="center"><div class="pct" id="pct">—</div><div class="sub">заряд</div></div>
+      </div>
+      <div class="hero-side">
+        <div class="pill" id="pill">—</div>
+        <div data-show="hero_eta" data-mini="m_eta">
+          <div class="eta" id="eta">—</div>
+          <div class="eta-sub" id="etaSub"></div>
+        </div>
+        <div class="energy" id="energy" data-show="hero_energy"></div>
+        <div class="mini-io">
+          <div data-mini="m_in">Вход<b class="c-in" id="mIn">—</b></div>
+          <div data-mini="m_out">Выход<b class="c-out" id="mOut">—</b></div>
+          <div data-mini="m_vin">Сеть<b class="c-grid" id="mVin">—</b></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="kpis full-only" id="kpis">
+      <div class="glass kpi" data-show="k_in"><div class="lbl"><i style="background:var(--done)"></i>Вход</div><div class="val c-in" id="kIn">—</div></div>
+      <div class="glass kpi" data-show="k_out"><div class="lbl"><i style="background:var(--out)"></i>Выход</div><div class="val c-out" id="kOut">—</div></div>
+      <div class="glass kpi" data-show="k_vin"><div class="lbl"><i style="background:var(--recv)"></i>Сеть</div><div class="val c-grid" id="kVin">—</div></div>
+      <div class="glass kpi" data-show="k_sun"><div class="lbl"><i style="background:var(--warn)"></i>Солнце</div><div class="val c-sun" id="kSun">—</div></div>
+      <div class="glass kpi" data-show="k_vout"><div class="lbl"><i style="background:var(--accent)"></i>AC выход</div><div class="val c-out" id="kVout">—</div></div>
+      <div class="glass kpi" data-show="k_temp"><div class="lbl"><i style="background:var(--p75)"></i>Батарея</div><div class="val" id="kTemp">—</div></div>
+    </div>
+
+    <div class="glass panel full-only" data-show="p_ports" data-sec="p_ports">
+      <div class="h"><svg class="chev" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>Входы и выходы<span class="grow"></span><span class="tag" id="acState"></span></div>
+      <div class="body">
+        <div class="rows" id="rows"></div>
+      </div>
+    </div>
+
+    <div class="glass panel full-only" data-show="p_chart" data-sec="p_chart">
+      <div class="h"><svg class="chev" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>Мощность<span class="grow"></span><span class="tag" id="chartSpan"></span><span class="seg" data-range><button type="button" data-h="1">1 ч</button><button type="button" data-h="6">6 ч</button><button type="button" data-h="24">24 ч</button></span></div>
+      <div class="body">
+        <div class="chart" id="chart"><div class="empty">Накапливаю данные…</div></div>
+        <div class="legend">
+          <span><i style="background:var(--done)"></i>вход</span>
+          <span><i style="background:var(--out)"></i>выход</span>
+          <span><i class="line" style="background:var(--warn)"></i>заряд, %</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="glass panel full-only" data-show="p_soc" data-sec="p_soc">
+      <div class="h"><svg class="chev" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>Заряд и прогноз<span class="grow"></span><span class="seg" data-range><button type="button" data-h="1">1 ч</button><button type="button" data-h="6">6 ч</button><button type="button" data-h="24">24 ч</button></span></div>
+      <div class="body">
+        <div class="info" id="socInfo"></div>
+        <div class="chart" id="chSoc"><div class="empty">Накапливаю данные…</div></div>
+      </div>
+    </div>
+
+    <div class="glass panel full-only" data-show="p_grid" data-sec="p_grid">
+      <div class="h"><svg class="chev" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>Сеть за сутки<span class="grow"></span><span class="tag">отключения света</span></div>
+      <div class="body">
+        <div class="gridbar" id="chGrid"><div class="empty">Накапливаю данные…</div></div>
+        <div class="stats four" id="gridStats"></div>
+        <div class="events" id="gridEvents"></div>
+      </div>
+    </div>
+
+    <div class="glass panel full-only" data-show="p_energy" data-sec="p_energy">
+      <div class="h"><svg class="chev" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>Энергия по часам<span class="grow"></span><span class="tag">за 24 ч · Вт·ч</span></div>
+      <div class="body">
+        <div class="chart tall" id="chEnergy"><div class="empty">Накапливаю данные…</div></div>
+        <div class="legend">
+          <span><i style="background:var(--done)"></i>получено</span>
+          <span><i style="background:var(--warn)"></i>из них солнце</span>
+          <span><i style="background:var(--out)"></i>отдано</span>
+        </div>
+        <div class="stats" id="energyTotals" style="margin-top:10px"></div>
+      </div>
+    </div>
+
+    <div class="glass panel full-only" data-show="p_load" data-sec="p_load">
+      <div class="h"><svg class="chev" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>Нагрузка<span class="grow"></span><span class="tag">сейчас · ср. за период</span></div>
+      <div class="body">
+        <div class="load"><div id="chLoad"></div><div id="loadLegend"></div></div>
+      </div>
+    </div>
+
+    <div class="glass panel full-only" data-show="p_battery" data-sec="p_battery">
+      <div class="h"><svg class="chev" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>Батарея<span class="grow"></span><span class="tag" id="batTag"></span></div>
+      <div class="body">
+        <div class="stats" id="stats"></div>
+      </div>
+    </div>
+
+    <div class="glass panel full-only" data-show="p_temp" data-sec="p_temp">
+      <div class="h"><svg class="chev" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>Температуры<span class="grow"></span><span class="seg" data-range><button type="button" data-h="1">1 ч</button><button type="button" data-h="6">6 ч</button><button type="button" data-h="24">24 ч</button></span></div>
+      <div class="body">
+        <div class="info" id="tempInfo"></div>
+        <div class="chart" id="chTemp" style="height:110px"><div class="empty">Накапливаю данные…</div></div>
+        <div class="legend">
+          <span><i style="background:var(--p75)"></i>батарея</span>
+          <span><i class="line" style="background:var(--late)"></i>инвертор</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="foot full-only"><span id="updated">—</span><span class="grow"></span><span id="footSn"></span></div>
+  </section>
+</main>
+
+<div class="modal-bg hidden" id="modalBg">
+  <form class="glass modal" id="form" autocomplete="off">
+    <div class="modal-head">
+      <h3>Настройки</h3>
+      <div class="tabs" id="tabs">
+        <button type="button" data-tab="conn" class="active">Связь</button>
+        <button type="button" data-tab="look">Вид</button>
+        <button type="button" data-tab="show">Показатели</button>
+        <button type="button" data-tab="bar">Панель задач</button>
+      </div>
+    </div>
+    <div class="modal-body">
+      <div data-pane="conn">
+        <p class="hint">Те же данные, что в мобильном приложении EcoFlow. Хранятся только на этом компьютере (%APPDATA%\EcoFlowDesk).</p>
+        <div class="field"><label for="fEmail">E-mail аккаунта EcoFlow</label><input id="fEmail" type="email" spellcheck="false"></div>
+        <div class="field"><label for="fPass">Пароль</label><input id="fPass" type="password"></div>
+        <div class="field"><label for="fSn">Серийный номер DELTA 2 (на корпусе или в приложении)</label><input id="fSn" spellcheck="false" placeholder="R331…"></div>
+        <div class="field"><label for="fHost">Сервер</label>
+          <select id="fHost"><option value="api.ecoflow.com">Глобальный — api.ecoflow.com</option><option value="api-e.ecoflow.com">Европа — api-e.ecoflow.com</option></select></div>
+      </div>
+      <div data-pane="look" class="hidden">
+        <div class="sub-h">Тёмные</div><div class="themes" id="themesDark"></div>
+        <div class="sub-h">Светлые</div><div class="themes" id="themesLight"></div>
+      </div>
+      <div data-pane="show" class="hidden" id="showPane"></div>
+      <div data-pane="bar" class="hidden" id="barPane"></div>
+    </div>
+    <div class="modal-foot">
+      <button type="button" class="btn" id="fCancel">Закрыть</button>
+      <button type="submit" class="btn primary" id="fSave">Сохранить и подключить</button>
+    </div>
+  </form>
+</div>
+
+<script src="themes.js"></script>
+<script src="charts.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const RING_LEN = 2 * Math.PI * 62;
+let api = null, cfg = {}, live = [], lastState = null, hist = [], histRev = null, chartsKey = '';
+
+/* ---------- какие показатели выводить ---------- */
+const SHOW_GROUPS = [
+  { title: 'Главный блок', items: [['hero_eta', 'Время до полной / до разряда'], ['hero_energy', 'Запас энергии, Вт·ч']] },
+  { title: 'Плитки', items: [['k_in', 'Вход, Вт'], ['k_out', 'Выход, Вт'], ['k_vin', 'Напряжение сети'], ['k_sun', 'Солнце, Вт'], ['k_vout', 'Напряжение выхода AC'], ['k_temp', 'Температура батареи']] },
+  { title: 'Блоки', items: [['p_ports', 'Входы и выходы'], ['p_chart', 'График мощности'], ['p_soc', 'Заряд и прогноз'], ['p_grid', 'Сеть за сутки'], ['p_energy', 'Энергия по часам'], ['p_load', 'Нагрузка'], ['p_battery', 'Батарея'], ['p_temp', 'Температуры']] },
+  { title: 'Входы и выходы', items: [['r_acin', 'AC вход'], ['r_solar', 'Солнце'], ['r_acout', 'AC выход'], ['r_usba', 'USB-A'], ['r_usbc', 'USB-C'], ['r_car', '12 В авто']] },
+  { title: 'Батарея', items: [['b_v', 'Напряжение'], ['b_a', 'Ток'], ['b_cells', 'Ячейки'], ['b_temp', 'Темп. батареи'], ['b_tinv', 'Темп. инвертора'], ['b_tmppt', 'Темп. MPPT'], ['b_cycles', 'Циклы'], ['b_cap', 'Ёмкость'], ['b_acchg', 'Лимит AC-заряда'], ['b_soh', 'Здоровье (SOH)']] },
+  { title: 'Мини-виджет', items: [['m_eta', 'Время'], ['m_in', 'Вход'], ['m_out', 'Выход'], ['m_vin', 'Напряжение сети']] },
+];
+const SHOW_DEFAULT_OFF = ['k_vout', 'k_temp'];
+const shown = id => (cfg.show && id in cfg.show) ? cfg.show[id] : !SHOW_DEFAULT_OFF.includes(id);
+function applyShow() {
+  const compact = document.body.classList.contains('compact');
+  document.querySelectorAll('[data-show],[data-mini]').forEach(el => {
+    const id = compact && el.dataset.mini ? el.dataset.mini : el.dataset.show;
+    el.classList.toggle('off-pref', !!id && !shown(id));
+  });
+  if (lastState) render(lastState);
+}
+function buildShowPane() {
+  $('showPane').innerHTML = '<p class="hint">Что выводить в виджете. Изменения применяются сразу. <button type="button" class="link" id="showReset">Вернуть всё по умолчанию</button></p>' +
+    SHOW_GROUPS.map(g => `<div class="sub-h">${g.title}</div><div class="checks">${g.items.map(([id, n]) =>
+      `<label class="check"><input type="checkbox" data-id="${id}" ${shown(id) ? 'checked' : ''}><span class="box"></span>${n}</label>`).join('')}</div>`).join('');
+  $('showPane').querySelectorAll('input').forEach(inp => inp.onchange = () => {
+    cfg.show = { ...(cfg.show || {}), [inp.dataset.id]: inp.checked };
+    api.save_prefs({ show: cfg.show }); applyShow();
+  });
+  $('showReset').onclick = () => { cfg.show = {}; api.save_prefs({ show: {} }); applyShow(); buildShowPane(); };
+}
+/* ---------- панель задач и трей ---------- */
+const STRIP_METRICS = [['soc', 'Заряд, %'], ['in', 'Вход, Вт'], ['out', 'Выход, Вт'], ['vin', 'Напряжение сети'], ['sun', 'Солнце, Вт'],
+  ['eta', 'Время до полной / до разряда'], ['temp', 'Темп. батареи'], ['vout', 'Напряжение выхода AC'], ['amp', 'Ток батареи']];
+function buildBarPane() {
+  const st = cfg.strip || {};
+  const items = st.items || [];
+  const sw = (id, name, on) => `<label class="check"><input type="checkbox" data-k="${id}" ${on ? 'checked' : ''}><span class="box"></span>${name}</label>`;
+  $('barPane').innerHTML = `
+    <p class="hint">Полоска с показателями поверх панели задач, рядом с часами. Перетащите её мышью куда удобно; щелчок открывает окно.</p>
+    <div class="checks">${sw('strip.enabled', 'Показывать на панели задач', st.enabled !== false)}${sw('strip.labels', 'Подписи у значений', st.labels !== false)}</div>
+    <div class="sub-h">Что выводить</div>
+    <div class="checks">${STRIP_METRICS.map(([id, n]) => `<label class="check"><input type="checkbox" data-item="${id}" ${items.includes(id) ? 'checked' : ''}><span class="box"></span>${n}</label>`).join('')}</div>
+    <p class="hint"><button type="button" class="link" id="stripReset">Вернуть полоску к часам</button></p>
+    <div class="sub-h">Область уведомлений</div>
+    <div class="checks" style="grid-template-columns:1fr">
+      ${sw('close_to_tray', '«Закрыть» и «Свернуть» убирают окно в трей', cfg.close_to_tray !== false)}
+      ${sw('start_hidden', 'Запускаться свёрнутым в трей', !!cfg.start_hidden)}
+      ${sw('autostart', 'Запускать вместе с Windows', !!cfg.autostart)}
+    </div>`;
+  $('barPane').querySelectorAll('input[data-k]').forEach(inp => inp.onchange = () => {
+    const k = inp.dataset.k;
+    if (k.startsWith('strip.')) { cfg.strip[k.slice(6)] = inp.checked; api.save_prefs({ strip: { [k.slice(6)]: inp.checked } }); }
+    else { cfg[k] = inp.checked; api.save_prefs({ [k]: inp.checked }); }
+  });
+  $('barPane').querySelectorAll('input[data-item]').forEach(inp => inp.onchange = () => {
+    // порядок — как в списке выше
+    const on = new Set([...$('barPane').querySelectorAll('input[data-item]:checked')].map(x => x.dataset.item));
+    cfg.strip.items = STRIP_METRICS.map(([id]) => id).filter(id => on.has(id));
+    api.save_prefs({ strip: { items: cfg.strip.items } });
+  });
+  $('stripReset').onclick = () => api.save_prefs({ strip: { reset_pos: true } });
+}
+
+function buildThemes() {
+  const card = t => `<button type="button" class="theme ${cfg.theme === t.id || (!cfg.theme && t.id === 'dark') ? 'active' : ''}" data-theme="${t.id}" title="${t.ru}">
+    <span class="pv" style="background:radial-gradient(80% 90% at 10% 0%, ${t.blobs[0]}, transparent 70%), linear-gradient(170deg, ${t.top}, ${t.bottom})">
+      <i style="background:${t.dark ? 'rgba(255,255,255,.07)' : 'rgba(255,255,255,.7)'}"></i><b style="background:${t.accent}"></b><s style="background:${t.done}"></s></span>
+    <span class="nm">${t.ru}</span></button>`;
+  $('themesDark').innerHTML = THEMES.filter(t => t.dark).map(card).join('');
+  $('themesLight').innerHTML = THEMES.filter(t => !t.dark).map(card).join('');
+  document.querySelectorAll('.theme').forEach(b => b.onclick = () => {
+    cfg.theme = b.dataset.theme; applyTheme(cfg.theme, true); api.save_prefs({ theme: cfg.theme }); api.set_palette(themeById(cfg.theme));
+    document.querySelectorAll('.theme').forEach(x => x.classList.toggle('active', x === b));
+    if (lastState) render(lastState);
+  });
+}
+
+/* ---------- форматирование ---------- */
+const nf = (v, d = 0) => v == null || isNaN(v) ? '—' : Number(v).toLocaleString('ru-RU', { minimumFractionDigits: d, maximumFractionDigits: d });
+const unit = (v, u, d = 0) => v == null ? '—' : `${nf(v, d)}<small>${u}</small>`;
+function fmtMins(m) {
+  if (m == null) return null;
+  m = Math.round(m);
+  const d = Math.floor(m / 1440), h = Math.floor(m % 1440 / 60), mm = m % 60;
+  if (d) return `${d} д ${h} ч`;
+  if (h) return mm ? `${h} ч ${mm} мин` : `${h} ч`;
+  return `${mm} мин`;
+}
+function ago(s) {
+  if (s == null) return 'нет данных';
+  if (s < 5) return 'только что';
+  if (s < 60) return `${Math.round(s)} с назад`;
+  if (s < 3600) return `${Math.round(s / 60)} мин назад`;
+  if (s < 86400) return `${Math.round(s / 3600)} ч назад`;
+  return `${Math.round(s / 86400)} д назад`;
+}
+const socColor = s => s == null ? 'var(--faint)' : s < 15 ? 'var(--late)' : s < 35 ? 'var(--warn)' : 'var(--done)';
+const gridV = v => v.ac_in && v.ac_in.v > 20 ? v.ac_in.v : 0;    // ниже 20 В — сети нет
+
+const ICON = {
+  charging: '<svg viewBox="0 0 16 16"><path d="M9 1 3.5 9H7l-1 6 5.5-8H8z"/></svg>',
+  discharging: '<svg viewBox="0 0 16 16"><path d="M8 13 3 7h3V2h4v5h3z"/></svg>',
+  full: '<svg viewBox="0 0 16 16"><path d="M6.5 11.2 3.3 8l-1.1 1.1 4.3 4.3 7.3-7.3L12.7 5z"/></svg>',
+  idle: '<svg viewBox="0 0 16 16"><rect x="4" y="3" width="3" height="10" rx="1"/><rect x="9" y="3" width="3" height="10" rx="1"/></svg>',
+};
+const MODE = { charging: 'Заряжается', discharging: 'Разряжается', full: 'Заряжена', idle: 'Ожидание' };
+
+/* ---------- отрисовка ---------- */
+function render(st) {
+  lastState = st;
+  const dot = $('dot');
+  dot.className = 'dot ' + (st.status || 'offline');
+  dot.title = { online: 'На связи', connecting: 'Подключение…', offline: 'Нет данных от станции', error: 'Ошибка', setup: 'Не настроено' }[st.status] || '';
+
+  if (!st.configured) { $('welcome').classList.remove('hidden'); $('dash').classList.add('hidden'); return; }
+  $('welcome').classList.add('hidden'); $('dash').classList.remove('hidden');
+  $('tbUnit').textContent = st.demo ? 'демо-режим' : (st.sn || '');
+  $('footSn').textContent = st.demo ? 'демо' : `SN ${st.sn || ''}`;
+
+  const v = st.view, banner = $('banner');
+  if (st.status === 'error') { banner.textContent = `Не удалось подключиться: ${st.error || 'неизвестная ошибка'}`; banner.classList.remove('hidden'); }
+  else if (st.status === 'offline') { banner.textContent = 'Станция не присылает данные. Проверьте, что DELTA 2 включена и подключена к Wi-Fi. Показаны последние полученные значения.'; banner.classList.remove('hidden'); }
+  else banner.classList.add('hidden');
+
+  const fresh = st.status === 'online';
+  $('updated').textContent = !v ? (st.status === 'connecting' ? 'Подключение к облаку EcoFlow…' : 'Нет данных')
+    : st.status === 'connecting' ? `Подключение… данные от ${ago(st.age).replace(' назад', '')} назад` : `Обновлено ${ago(st.age)}`;
+  if (!v) { $('pct').textContent = '—'; $('eta').textContent = st.status === 'connecting' ? 'Подключение…' : '—'; $('etaSub').textContent = ''; return; }
+
+  const soc = v.soc;
+  $('pct').innerHTML = soc == null ? '—' : `${Math.round(soc)}<small>%</small>`;
+  const bar = $('ringBar');
+  bar.style.stroke = socColor(soc);
+  bar.style.strokeDashoffset = RING_LEN * (1 - Math.max(0, Math.min(100, soc || 0)) / 100);
+  $('ring').classList.toggle('charging', fresh && v.mode === 'charging');
+
+  const pill = $('pill');
+  if (!fresh) { pill.className = 'pill ' + (st.status === 'connecting' ? 'wait' : 'bad'); pill.textContent = st.status === 'connecting' ? 'Подключение…' : 'Нет связи'; }
+  else { pill.className = 'pill ' + v.mode; pill.innerHTML = ICON[v.mode] + MODE[v.mode]; }
+  const t = fmtMins(v.minutes), lim = v.limits || {};
+  let eta = 'Нагрузки нет', sub = 'вход и выход по нулям';
+  if (v.mode === 'charging') { eta = t || 'Идёт зарядка'; sub = t ? `до ${lim.max_soc && lim.max_soc < 100 ? lim.max_soc + '%' : 'полной зарядки'}` : ''; }
+  else if (v.mode === 'discharging') { eta = t || 'От батареи'; sub = t ? `работы от батареи${lim.min_soc ? ` (до ${lim.min_soc}%)` : ''}` : ''; }
+  else if (v.mode === 'full') { eta = 'Батарея полная'; sub = v.w_out ? 'питание идёт от сети' : ''; }
+  $('eta').textContent = eta; $('etaSub').textContent = sub;
+  $('energy').innerHTML = v.energy_wh != null ? `<b>${nf(v.energy_wh)}</b> из 1 024 Вт·ч` : '';
+
+  const gv = gridV(v);
+  const vinHtml = gv ? unit(gv, 'В') : 'нет сети';
+  $('kIn').innerHTML = unit(v.w_in, 'Вт'); $('kOut').innerHTML = unit(v.w_out, 'Вт'); $('kSun').innerHTML = unit(v.solar.w ?? 0, 'Вт');
+  $('kVin').innerHTML = vinHtml; $('kVin').classList.toggle('none', !gv);
+  const vo = v.ac_out && v.ac_out.v > 20 ? v.ac_out.v : 0;
+  $('kVout').innerHTML = vo ? unit(vo, 'В') : 'выкл.'; $('kVout').classList.toggle('none', !vo);
+  $('kTemp').innerHTML = unit(v.battery.temp, '°C');
+  $('mIn').innerHTML = unit(v.w_in, 'Вт'); $('mOut').innerHTML = unit(v.w_out, 'Вт');
+  $('mVin').innerHTML = gv ? unit(gv, 'В') : '<small style="margin:0">нет</small>';
+
+  renderRows(v);
+  renderStats(v);
+  if (fresh) { live.push({ t: Date.now() / 1000, in: v.w_in, out: v.w_out, soc: v.soc }); if (live.length > 400) live.shift(); }
+  renderCharts(v);
+}
+
+/* ---------- графики ---------- */
+const range = () => cfg.range || 6;
+function renderCharts(v, force) {
+  const enough = hist.length >= 4;
+  const pts = enough ? rangePts(hist, range()) : live;
+  const visible = id => shown(id) && !(cfg.collapsed || {})[id];
+  // тяжёлые графики перерисовываем при новой точке истории, смене периода/темы/ширины; пока истории нет — по живым данным
+  const key = [histRev, range(), cfg.theme, $('dash').clientWidth, JSON.stringify(cfg.collapsed || {}), JSON.stringify(cfg.show || {})].join('|');
+  if (force || !enough || key !== chartsKey) {
+    chartsKey = key;
+    if (visible('p_chart')) {
+      chartPower($('chart'), pts, enough ? range() : 1);
+      const span = pts.length > 1 ? pts[pts.length - 1].t - pts[0].t : 0;
+      $('chartSpan').textContent = enough ? 'Вт' : span ? `последние ${Math.max(1, Math.round(span / 60))} мин · Вт` : '';
+    }
+    if (visible('p_soc')) chartSoc($('chSoc'), $('socInfo'), pts, enough ? range() : 1, v);
+    if (visible('p_grid')) chartGrid($('chGrid'), $('gridStats'), $('gridEvents'), hist, v);
+    if (visible('p_energy')) chartEnergy($('chEnergy'), $('energyTotals'), hist);
+    if (visible('p_temp')) chartTemp($('chTemp'), $('tempInfo'), enough ? pts : []);
+  }
+  if (visible('p_load')) chartLoad($('chLoad'), $('loadLegend'), v, pts);
+}
+
+/* сворачивание разделов и выбор периода */
+function setupSections() {
+  document.querySelectorAll('.panel[data-sec]').forEach(p => {
+    p.classList.toggle('collapsed', !!(cfg.collapsed || {})[p.dataset.sec]);
+    p.querySelector('.h').addEventListener('click', e => {
+      if (e.target.closest('.seg')) return;
+      const id = p.dataset.sec, c = { ...(cfg.collapsed || {}) };
+      if (c[id]) delete c[id]; else c[id] = true;
+      cfg.collapsed = c;
+      p.classList.toggle('collapsed', !!c[id]);
+      api.save_prefs({ collapsed: c });
+      if (lastState) render(lastState);
+    });
+  });
+  document.querySelectorAll('[data-range] button').forEach(b => b.addEventListener('click', () => {
+    cfg.range = +b.dataset.h; api.save_prefs({ range: cfg.range }); markRange();
+    if (lastState) render(lastState);
+  }));
+  markRange();
+}
+function markRange() { document.querySelectorAll('[data-range] button').forEach(b => b.classList.toggle('on', +b.dataset.h === range())); }
+
+function renderRows(v) {
+  const ac = v.ac_out || {}, gv = gridV(v);
+  $('acState').textContent = [ac.on === 0 ? 'AC выкл.' : ac.on ? 'AC вкл.' : '', ac.xboost ? 'X-Boost' : ''].filter(Boolean).join(' · ');
+  const vals = [
+    { id: 'r_acin', n: 'AC вход', w: v.ac_in.w, c: 'var(--done)', off: !gv,
+      note: gv ? `<b>${nf(gv)} В</b> · ${nf(v.ac_in.w ? v.ac_in.a : 0, 1)} А · ${nf(v.ac_in.hz)} Гц` : 'сеть не подключена' },
+    { id: 'r_solar', n: 'Солнце', w: v.solar.w, c: 'var(--warn)', note: v.solar.w ? `${nf(v.solar.v, 1)} В · ${nf(v.solar.a, 1)} А` : '' },
+    'sep',
+    { id: 'r_acout', n: 'AC выход', w: ac.w, c: 'var(--out)', off: ac.on === 0, note: ac.v > 20 ? `${nf(ac.v)} В · ${nf(ac.a, 1)} А · ${nf(ac.hz)} Гц` : '' },
+    { id: 'r_usba', n: 'USB-A', w: v.usb_a, c: 'var(--recv)' },
+    { id: 'r_usbc', n: 'USB-C', w: v.usb_c, c: 'var(--recv)' },
+    { id: 'r_car', n: '12 В авто', w: v.car.w, c: 'var(--p75)', off: v.car.on === 0 && !v.car.w },
+  ].filter(x => x === 'sep' || shown(x.id));
+  while (vals[0] === 'sep') vals.shift();
+  while (vals[vals.length - 1] === 'sep') vals.pop();
+  const max = Math.max(100, ...vals.filter(x => x !== 'sep').map(x => x.w || 0));
+  $('rows').innerHTML = vals.map(x => x === 'sep' ? '<div class="sep"></div>' : `
+    <div class="row">
+      <div class="name ${x.off ? 'off' : ''}">${x.n}</div>
+      <div class="meter"><span style="width:${Math.max(x.w ? 2 : 0, (x.w || 0) / max * 100)}%;background:${x.c}"></span></div>
+      <div class="w">${x.w == null ? '—' : nf(x.w) + '<small>Вт</small>'}</div>
+      ${x.note ? `<div class="note">${x.note}</div>` : ''}
+    </div>`).join('') || '<div class="muted small">Все строки скрыты в настройках</div>';
+}
+
+function renderStats(v) {
+  const b = v.battery, tp = v.temps;
+  $('batTag').textContent = b.soh != null && shown('b_soh') ? `здоровье ${nf(b.soh)}%` : '';
+  const items = [
+    ['b_v', 'Напряжение', unit(b.v, 'В', 1)],
+    ['b_a', 'Ток', unit(b.a, 'А', 1)],
+    ['b_cells', 'Ячейки', b.cell_min_v != null ? `${nf(b.cell_min_v, 3)}–${nf(b.cell_max_v, 3)}<small>В</small>` : '—'],
+    ['b_temp', 'Темп. батареи', unit(b.temp, '°C')],
+    ['b_tinv', 'Темп. инвертора', unit(tp.inv, '°C')],
+    ['b_tmppt', 'Темп. MPPT', unit(tp.mppt, '°C')],
+    ['b_cycles', 'Циклы', b.cycles == null ? '—' : nf(b.cycles)],
+    ['b_cap', 'Ёмкость', b.remain_mah != null ? `${nf(b.remain_mah / 1000, 1)}<small>/ ${nf((b.full_mah || 0) / 1000, 0)} Ач</small>` : '—'],
+    ['b_acchg', 'Лимит AC-заряда', unit(v.limits.ac_chg_w, 'Вт')],
+  ].filter(([id]) => shown(id));
+  $('stats').innerHTML = items.map(([, k, val]) => `<div class="stat"><span>${k}</span><b>${val}</b></div>`).join('');
+}
+
+/* ---------- настройки ---------- */
+function showTab(tab) {
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  document.querySelectorAll('[data-pane]').forEach(p => p.classList.toggle('hidden', p.dataset.pane !== tab));
+  $('fSave').classList.toggle('hidden', tab !== 'conn');
+}
+document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => showTab(b.dataset.tab));
+async function openSettings(tab = 'conn') {
+  cfg = await api.get_config();
+  $('fEmail').value = cfg.email || ''; $('fPass').value = cfg.password || ''; $('fSn').value = cfg.sn || '';
+  $('fHost').value = cfg.api_host || 'api.ecoflow.com';
+  buildThemes(); buildShowPane(); buildBarPane();
+  if (document.body.classList.contains('compact')) await toggleCompact();
+  showTab(tab);
+  $('modalBg').classList.remove('hidden');
+}
+const closeSettings = () => $('modalBg').classList.add('hidden');
+$('form').addEventListener('submit', async e => {
+  e.preventDefault();
+  if (!$('fEmail').value.trim() || !$('fPass').value || !$('fSn').value.trim()) { showTab('conn'); ($('fEmail').value.trim() ? ($('fPass').value ? $('fSn') : $('fPass')) : $('fEmail')).focus(); return; }
+  await api.save_settings({ email: $('fEmail').value, password: $('fPass').value, sn: $('fSn').value, api_host: $('fHost').value });
+  closeSettings(); live = []; tick();
+});
+$('fCancel').onclick = closeSettings;
+$('modalBg').addEventListener('mousedown', e => { if (e.target === $('modalBg')) closeSettings(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSettings(); });
+
+/* ---------- кнопки окна ---------- */
+async function toggleCompact() {
+  const on = !document.body.classList.contains('compact');
+  document.body.classList.toggle('compact', on);
+  $('bCompact').innerHTML = on ? '&#xE740;' : '&#xE73F;';
+  $('bCompact').title = on ? 'Развернуть' : 'Мини-виджет';
+  applyShow();
+  await api.set_compact(on);
+}
+$('bSettings').onclick = () => openSettings(); $('bSetup').onclick = () => openSettings();
+$('bCompact').onclick = toggleCompact;
+$('bPin').onclick = async () => $('bPin').classList.toggle('on', await api.set_on_top(!$('bPin').classList.contains('on')));
+$('bMin').onclick = () => api.minimize();
+$('bClose').onclick = () => api.close();
+document.addEventListener('contextmenu', e => e.preventDefault());
+
+/* ---------- цикл ---------- */
+async function tick() {
+  try {
+    const st = await api.get_state();
+    if (st.hist_rev !== histRev) { histRev = st.hist_rev; hist = await api.get_history(); }
+    render(st);
+  } catch (e) { console.error(e); }
+}
+async function init(a) {
+  api = a;
+  cfg = await api.get_config();
+  applyTheme(cfg.theme); api.set_palette(themeById(cfg.theme));
+  $('bPin').classList.toggle('on', !!cfg.on_top);
+  if (cfg.compact) { document.body.classList.add('compact'); $('bCompact').innerHTML = '&#xE740;'; $('bCompact').title = 'Развернуть'; }
+  applyShow();
+  setupSections();
+  window.addEventListener('resize', () => { clearTimeout(init.rt); init.rt = setTimeout(() => lastState && render(lastState), 150); });
+  tick(); setInterval(tick, 2000);
+}
+window.addEventListener('pywebviewready', () => init(window.pywebview.api));
+if (location.search.includes('mock')) init(mockApi());
+
+function mockApi() {
+  const now = Date.now() / 1000, hist = [];
+  let soc = 60;
+  for (let i = 2880; i > 0; i--) {
+    const t = now - i * 30, d = new Date(t * 1000), h = d.getHours() + d.getMinutes() / 60;
+    const grid = !(h >= 6 && h < 10 || h >= 16 && h < 19.5 || h >= 1 && h < 2.5);
+    const sun = h > 7 && h < 18 ? Math.max(0, 160 * Math.sin(Math.PI * (h - 7) / 11)) : 0;
+    const load = 70 + 35 * Math.sin(i / 23) + (h >= 18.5 && h < 22 ? 180 : 0);
+    let win = (grid && soc < 99 ? 700 : 0) + sun; if (grid && soc >= 99) win = load;
+    soc = Math.max(5, Math.min(100, soc + (win - load) * 30 / 3600 / 1024 * 100));
+    hist.push({ t, in: win, out: load, soc, vin: grid ? 228 + Math.random() * 4 : 0, sun, ac: load * .85, usb: load * .12, car: load * .03, tb: 26 + win / 200, ti: 38 + load / 25 + win / 100 });
+  }
+  let mcfg = { email: 'demo@example.com', password: '••••••••', sn: 'R331DEMO0000001', api_host: 'api.ecoflow.com', theme: new URLSearchParams(location.search).get('theme') || 'dark', show: {}, collapsed: {}, range: 6, strip: { enabled: true, items: ['soc', 'in', 'out', 'vin'], labels: true }, close_to_tray: true, start_hidden: false, autostart: false, compact: location.search.includes('compact') };
+  return {
+    get_config: async () => mcfg,
+    get_history: async () => hist,
+    get_state: async () => ({ configured: true, status: 'online', age: 2, sn: 'R331DEMO0000001', hist_rev: 1, view: {
+      soc: 64, mode: 'charging', minutes: 152, energy_wh: 655, w_in: 424, w_out: 168,
+      ac_in: { w: 296, v: 228.4, a: 1.3, hz: 50 }, ac_out: { w: 134, v: 229.9, a: .6, hz: 50, on: 1, xboost: 1 },
+      solar: { w: 124, v: 38.4, a: 3.2 }, usb_a: 17, usb_c: 20, car: { w: 0, on: 0 },
+      battery: { v: 52.9, a: 4.8, temp: 29, cell_min_v: 3.301, cell_max_v: 3.307, cycles: 41, soh: 100, remain_mah: 12800, full_mah: 20000 },
+      temps: { inv: 41, mppt: 33, bat: 29 }, limits: { max_soc: 100, min_soc: 5, ac_chg_w: 1200 } } }),
+    save_settings: async () => true, save_prefs: async p => true, set_palette: async () => true,
+    set_on_top: async v => v, set_compact: async v => v, minimize() {}, close() {},
+  };
+}
+</script>
+</body>
+</html>

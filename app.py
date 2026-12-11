@@ -1,0 +1,668 @@
+"""EcoFlow Desk — виджет для EcoFlow DELTA 2 в стиле «Рапорт-Контроль»."""
+
+import json
+import logging
+import math
+import os
+import random
+import sys
+import threading
+import time
+from collections import deque
+
+import webview
+
+import desktop
+from ecoflow_client import EcoFlowClient
+
+APP_NAME = "EcoFlow Desk"
+CONFIG_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "EcoFlowDesk")
+CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
+CACHE_PATH = os.path.join(CONFIG_DIR, "last.json")   # последние значения и график — видны сразу при запуске
+CAPACITY_WH = 1024             # DELTA 2
+HISTORY_STEP = 30              # seconds per history point
+HISTORY_POINTS = 24 * 3600 // HISTORY_STEP  # сутки
+
+FULL_SIZE = (440, 900)
+MIN_SIZE = (400, 480)
+COMPACT_SIZE = (390, 176)
+
+DEFAULT_CONFIG = {
+    "email": "", "password": "", "sn": "", "api_host": "api.ecoflow.com",
+    "on_top": False, "compact": False, "x": None, "y": None,
+    "theme": "dark",
+    "show": {},          # id показателя -> False, если скрыт (по умолчанию всё видно)
+    "collapsed": {},           # id раздела -> True, если свёрнут
+    "range": 6,                # окно графиков, часов: 1 / 6 / 24
+    "close_to_tray": True,     # «Закрыть» и «Свернуть» прячут окно в область уведомлений
+    "start_hidden": False,     # запускаться сразу в трей
+    "strip": {"enabled": True, "items": ["soc", "in", "out", "vin"], "labels": True,
+              "right": None, "y": None},   # полоска на панели задач; right — правый край, физ. пиксели
+}
+
+
+def resource(*parts):
+    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base, *parts)
+
+
+def load_config():
+    cfg = json.loads(json.dumps(DEFAULT_CONFIG))
+    try:
+        with open(CONFIG_PATH, encoding="utf-8") as f:
+            saved = json.load(f)
+        strip = {**cfg["strip"], **(saved.pop("strip", None) or {})}
+        cfg.update(saved)
+        cfg["strip"] = strip
+    except Exception:
+        pass
+    if not cfg["sn"]:
+        cfg.update(read_env_file())
+    return cfg
+
+
+def save_config(cfg):
+    os.makedirs(CONFIG_DIR, exist_ok=True)
+    with open(CONFIG_PATH, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, ensure_ascii=False, indent=2)
+
+
+def read_env_file():
+    """Подхватить .env (как у ecoflow_exporter) рядом с exe или из переменных окружения."""
+    found = {}
+    keys = {"DEVICE_SN": "sn", "ECOFLOW_USERNAME": "email",
+            "ECOFLOW_PASSWORD": "password", "ECOFLOW_API_HOST": "api_host"}
+    exe_dir = os.path.dirname(sys.executable if getattr(sys, "frozen", False) else os.path.abspath(__file__))
+    for path in (os.path.join(exe_dir, ".env"), os.path.join(os.getcwd(), ".env")):
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if "=" in line and not line.startswith("#"):
+                        k, v = line.split("=", 1)
+                        if k.strip() in keys:
+                            found[keys[k.strip()]] = v.strip().strip('"').strip("'")
+            break
+    for env, key in keys.items():
+        if os.getenv(env):
+            found[key] = os.getenv(env)
+    return found
+
+
+# ---------------------------------------------------------------- view model
+def num(d, *keys, scale=1.0, default=None):
+    for k in keys:
+        v = d.get(k)
+        if isinstance(v, (int, float)):
+            return v * scale
+    return default
+
+
+def build_view(d):
+    """Сырые ключи DELTA 2 -> понятные значения для интерфейса."""
+    soc = num(d, "bms_bmsStatus.f32ShowSoc", "pd.soc", "bms_emsStatus.f32LcdShowSoc", "bms_bmsStatus.soc")
+    w_in = num(d, "pd.wattsInSum", "inv.inputWatts", default=0)
+    w_out = num(d, "pd.wattsOutSum", "inv.outputWatts", default=0)
+    remain = num(d, "pd.remainTime")
+    chg_mins = num(d, "bms_emsStatus.chgRemainTime")
+    dsg_mins = num(d, "bms_emsStatus.dsgRemainTime")
+
+    if w_in > w_out + 3:
+        mode = "charging"
+        mins = chg_mins if chg_mins is not None else (abs(remain) if remain else None)
+    elif w_out > 0:
+        mode = "discharging"
+        mins = dsg_mins if dsg_mins is not None else (remain if remain and remain > 0 else None)
+    else:
+        mode = "idle"
+        mins = None
+    if soc is not None and soc >= 100 and mode != "discharging":
+        mode, mins = "full", None
+    if mins is not None and (mins <= 0 or mins >= 5999):
+        mins = None
+    # если станция не прислала время — оценка по энергии и мощности
+    if mins is None and soc is not None:
+        if mode == "charging" and w_in - w_out > 5:
+            mins = CAPACITY_WH * (100 - soc) / 100 / (w_in - w_out) * 60
+        elif mode == "discharging" and w_out > 5:
+            floor = num(d, "bms_emsStatus.minDsgSoc", default=0)
+            mins = CAPACITY_WH * max(0, soc - floor) / 100 / w_out * 60
+
+    ac_on = num(d, "pd.acEnabled", "inv.cfgAcEnabled")
+    view = {
+        "soc": soc,
+        "mode": mode,
+        "minutes": mins,
+        "energy_wh": round(CAPACITY_WH * soc / 100) if soc is not None else None,
+        "w_in": w_in,
+        "w_out": w_out,
+        "ac_in": {"w": num(d, "inv.inputWatts"), "v": num(d, "inv.acInVol", scale=.001),
+                  "a": num(d, "inv.acInAmp", scale=.001), "hz": num(d, "inv.acInFreq")},
+        "ac_out": {"w": num(d, "inv.outputWatts"), "v": num(d, "inv.invOutVol", scale=.001),
+                   "a": num(d, "inv.invOutAmp", scale=.001), "hz": num(d, "inv.invOutFreq"),
+                   "on": ac_on, "xboost": num(d, "inv.cfgAcXboost")},
+        "solar": {"w": num(d, "mppt.inWatts", "pd.chgSunPower"), "v": num(d, "mppt.inVol", scale=.001),
+                  "a": num(d, "mppt.inAmp", scale=.001)},
+        "usb_a": (num(d, "pd.usb1Watts", default=0) + num(d, "pd.usb2Watts", default=0)
+                  + num(d, "pd.qcUsb1Watts", default=0) + num(d, "pd.qcUsb2Watts", default=0)),
+        "usb_c": num(d, "pd.typec1Watts", default=0) + num(d, "pd.typec2Watts", default=0),
+        "car": {"w": num(d, "pd.carWatts", "mppt.carOutWatts", default=0), "on": num(d, "pd.carState", "mppt.carState")},
+        "battery": {
+            "v": num(d, "bms_bmsStatus.vol", scale=.001),
+            "a": num(d, "bms_bmsStatus.amp", scale=.001),
+            "temp": num(d, "bms_bmsStatus.temp"),
+            "cell_min_t": num(d, "bms_bmsStatus.minCellTemp"),
+            "cell_max_t": num(d, "bms_bmsStatus.maxCellTemp"),
+            "cell_min_v": num(d, "bms_bmsStatus.minCellVol", scale=.001),
+            "cell_max_v": num(d, "bms_bmsStatus.maxCellVol", scale=.001),
+            "cycles": num(d, "bms_bmsStatus.cycles"),
+            "soh": num(d, "bms_bmsStatus.soh"),
+            "remain_mah": num(d, "bms_bmsStatus.remainCap"),
+            "full_mah": num(d, "bms_bmsStatus.fullCap"),
+            "design_mah": num(d, "bms_bmsStatus.designCap"),
+        },
+        "temps": {"inv": num(d, "inv.outTemp"), "mppt": num(d, "mppt.mpptTemp"),
+                  "bat": num(d, "bms_bmsStatus.temp")},
+        "limits": {"max_soc": num(d, "bms_emsStatus.maxChargeSoc"),
+                   "min_soc": num(d, "bms_emsStatus.minDsgSoc"),
+                   "ac_chg_w": num(d, "mppt.cfgChgWatts")},
+        "fan": num(d, "bms_emsStatus.fanLevel", "inv.fanState"),
+        "keys": len(d),
+    }
+    return view
+
+
+def history_point(views, now):
+    """Сводка за шаг истории: средние мощности, последние значения состояния."""
+    def avg(f):
+        vals = [x for x in (f(v) for v in views) if x is not None]
+        return round(sum(vals) / len(vals), 1) if vals else None
+    last = views[-1]
+    return {
+        "t": int(now),
+        "in": avg(lambda v: v["w_in"]), "out": avg(lambda v: v["w_out"]),
+        "soc": round(last["soc"], 1) if last["soc"] is not None else None,
+        "vin": avg(lambda v: v["ac_in"]["v"]), "sun": avg(lambda v: v["solar"]["w"]),
+        "ac": avg(lambda v: v["ac_out"]["w"]), "usb": avg(lambda v: (v["usb_a"] or 0) + (v["usb_c"] or 0)),
+        "car": avg(lambda v: v["car"]["w"]),
+        "tb": last["battery"]["temp"], "ti": last["temps"]["inv"],
+    }
+
+
+def demo_history(now):
+    """Сутки правдоподобных данных для демо: отключения света по графику, зарядка от сети и солнца."""
+    pts, soc = [], 70.0
+    start = now - HISTORY_POINTS * HISTORY_STEP
+    for i in range(HISTORY_POINTS):
+        t = start + i * HISTORY_STEP
+        hour = time.localtime(t).tm_hour + time.localtime(t).tm_min / 60
+        grid = not (6 <= hour < 10 or 16 <= hour < 19.5 or 1 <= hour < 2.5)
+        sun = max(0, 160 * math.sin(math.pi * (hour - 7) / 11)) if 7 <= hour <= 18 else 0
+        sun *= .75 + .25 * math.sin(i / 7)
+        load = 70 + 35 * math.sin(i / 23) + (180 if 18.5 <= hour < 22 else 0) + random.uniform(-8, 8)
+        chg = (700 if soc < 99 else 0) if grid else 0
+        w_in = chg + sun
+        if soc >= 99.5 and grid:
+            w_in = load
+        soc = max(5, min(100, soc + (w_in - load) * HISTORY_STEP / 3600 / CAPACITY_WH * 100))
+        pts.append({"t": int(t), "in": round(w_in, 1), "out": round(load, 1), "soc": round(soc, 1),
+                    "vin": round(228 + random.uniform(-4, 4), 1) if grid else 0.0, "sun": round(sun, 1),
+                    "ac": round(load * .85, 1), "usb": round(load * .12, 1), "car": round(load * .03, 1),
+                    "tb": round(26 + (w_in / 200) + random.uniform(-.4, .4), 1),
+                    "ti": round(38 + load / 25 + (w_in / 100), 1)})
+    shift = DemoClient().soc - pts[-1]["soc"]          # стыкуем с текущим демо-зарядом
+    for p in pts:
+        p["soc"] = round(max(5, min(100, p["soc"] + shift)), 1)
+    return pts
+
+
+# ---------------------------------------------------------------- demo data
+class DemoClient:
+    """Имитация данных DELTA 2 — для проверки интерфейса без станции (ECOFLOW_DEMO=1)."""
+
+    def __init__(self):
+        self.t0 = time.time()
+        self.soc = 63.0
+
+    def start(self):
+        pass
+
+    def stop(self):
+        pass
+
+    def snapshot(self):
+        t = time.time() - self.t0
+        w_in = max(0, 420 + 180 * math.sin(t / 40) + random.uniform(-15, 15))
+        w_out = max(0, 160 + 60 * math.sin(t / 17) + random.uniform(-10, 10))
+        self.soc = min(100, max(5, self.soc + (w_in - w_out) / 1024 / 36))
+        d = {
+            "pd.soc": round(self.soc), "bms_bmsStatus.f32ShowSoc": self.soc,
+            "pd.wattsInSum": round(w_in), "pd.wattsOutSum": round(w_out),
+            "inv.inputWatts": round(w_in * .7), "inv.outputWatts": round(w_out * .8),
+            "inv.acInVol": 228400, "inv.acInAmp": int(w_in * .7 / 228 * 1000), "inv.acInFreq": 50,
+            "inv.invOutVol": 229900, "inv.invOutAmp": int(w_out * .8 / 230 * 1000), "inv.invOutFreq": 50,
+            "pd.acEnabled": 1, "inv.cfgAcXboost": 1,
+            "mppt.inWatts": round(w_in * .3), "mppt.inVol": 38400, "mppt.inAmp": int(w_in * .3 / 38.4 * 1000),
+            "pd.usb1Watts": 5, "pd.qcUsb1Watts": 12, "pd.typec1Watts": round(w_out * .12),
+            "pd.carWatts": 0, "pd.carState": 0,
+            "bms_bmsStatus.vol": 52890, "bms_bmsStatus.amp": int((w_in - w_out) / 52.9 * 1000),
+            "bms_bmsStatus.temp": 29, "bms_bmsStatus.minCellTemp": 27, "bms_bmsStatus.maxCellTemp": 30,
+            "bms_bmsStatus.minCellVol": 3301, "bms_bmsStatus.maxCellVol": 3307,
+            "bms_bmsStatus.cycles": 41, "bms_bmsStatus.soh": 100,
+            "bms_bmsStatus.remainCap": int(20000 * self.soc / 100), "bms_bmsStatus.fullCap": 20000,
+            "bms_bmsStatus.designCap": 20000,
+            "bms_emsStatus.chgRemainTime": int((100 - self.soc) / 100 * 1024 / max(1, w_in - w_out) * 60),
+            "bms_emsStatus.dsgRemainTime": 380,
+            "bms_emsStatus.maxChargeSoc": 100, "bms_emsStatus.minDsgSoc": 5,
+            "mppt.cfgChgWatts": 1200, "inv.outTemp": 41, "mppt.mpptTemp": 33, "bms_emsStatus.fanLevel": 1,
+        }
+        return {"data": d, "age": 1.0, "status": "online", "error": ""}
+
+
+# ---------------------------------------------------------------- JS API
+class Api:
+    def __init__(self, demo=False):
+        self._demo = demo
+        self._cfg = load_config()
+        self._client = None
+        self._window = None
+        self._desk = None            # Desktop: трей и полоска
+        self._quitting = False
+        self._history = deque(maxlen=HISTORY_POINTS)
+        self._hist_acc = []
+        self._hist_rev = 0
+        self._hist_t = 0
+        self._lock = threading.Lock()
+        self._cache = self._load_cache()
+        if demo:
+            self._history.extend(demo_history(time.time()))
+            self._hist_rev = 1
+        self._restart_client()
+        threading.Thread(target=self._history_loop, daemon=True).start()
+
+    # --- client ---
+    def _restart_client(self):
+        if self._client:
+            self._client.stop()
+        self._client = None
+        if self._demo:
+            self._client = DemoClient()
+        elif self._cfg.get("email") and self._cfg.get("password") and self._cfg.get("sn"):
+            cache = self._cache if self._cache.get("sn") == self._cfg["sn"] else {}
+            self._client = EcoFlowClient(self._cfg["email"], self._cfg["password"], self._cfg["sn"],
+                                        self._cfg.get("api_host") or "api.ecoflow.com",
+                                        cached=cache.get("data"), cached_at=cache.get("t", 0))
+            self._client.start()
+
+    def _load_cache(self):
+        try:
+            with open(CACHE_PATH, encoding="utf-8") as f:
+                cache = json.load(f)
+            if cache.get("sn") != self._cfg.get("sn"):
+                return {}
+            cutoff = time.time() - HISTORY_POINTS * HISTORY_STEP
+            self._history.extend(p for p in cache.get("history", []) if p.get("t", 0) >= cutoff)
+            return cache
+        except Exception:
+            return {}
+
+    def _save_cache(self):
+        c = self._client
+        if self._demo or not isinstance(c, EcoFlowClient) or not c.last_update:
+            return
+        try:
+            with c.lock:
+                data = dict(c.data)
+            with self._lock:
+                hist = list(self._history)
+            os.makedirs(CONFIG_DIR, exist_ok=True)
+            tmp = CACHE_PATH + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump({"sn": self._cfg.get("sn"), "t": c.last_update, "data": data, "history": hist}, f)
+            os.replace(tmp, CACHE_PATH)
+        except Exception:
+            logging.exception("cache save failed")
+
+    def _history_loop(self):
+        last_save = time.time()
+        while True:
+            time.sleep(5)
+            if time.time() - last_save > 60:
+                self._save_cache()
+                last_save = time.time()
+            c = self._client
+            if not c:
+                continue
+            snap = c.snapshot()
+            if snap["status"] != "online":
+                continue
+            v = build_view(snap["data"])
+            self._hist_acc.append(v)
+            now = time.time()
+            if now - self._hist_t >= HISTORY_STEP:
+                acc, self._hist_acc = self._hist_acc, []
+                with self._lock:
+                    self._history.append(history_point(acc, now))
+                    self._hist_rev += 1
+                self._hist_t = now
+
+    # --- exposed to JS ---
+    def get_state(self):
+        c = self._client
+        if not c:
+            return {"configured": False, "status": "setup", "demo": self._demo}
+        snap = c.snapshot()
+        return {
+            "configured": True, "demo": self._demo, "status": snap["status"], "error": snap["error"],
+            "age": snap["age"], "view": build_view(snap["data"]) if snap["data"] else None,
+            "hist_rev": self._hist_rev, "sn": self._cfg.get("sn", ""),
+        }
+
+    def get_history(self):
+        """Точки за сутки, шаг 30 с. JS запрашивает только когда меняется hist_rev."""
+        with self._lock:
+            return list(self._history)
+
+    def get_config(self):
+        c = json.loads(json.dumps(self._cfg))
+        c["autostart"] = desktop.autostart_enabled()
+        c["password"] = "" if not c.get("password") else "••••••••"
+        return c
+
+    def save_settings(self, form):
+        for k in ("email", "sn", "api_host"):
+            if k in form:
+                self._cfg[k] = str(form[k]).strip()
+        pw = form.get("password", "")
+        if pw and pw != "••••••••":
+            self._cfg["password"] = pw
+        save_config(self._cfg)
+        self._history.clear()
+        self._hist_rev += 1
+        self._demo = False
+        self._restart_client()
+        return True
+
+    def save_prefs(self, prefs):
+        """Тема и видимые показатели — без переподключения к станции."""
+        if isinstance(prefs.get("collapsed"), dict):
+            self._cfg["collapsed"] = {str(k): True for k, v in prefs["collapsed"].items() if v}
+        if prefs.get("range") in (1, 6, 24):
+            self._cfg["range"] = prefs["range"]
+        if "theme" in prefs:
+            self._cfg["theme"] = str(prefs["theme"])
+        if isinstance(prefs.get("show"), dict):
+            self._cfg["show"] = {str(k): bool(v) for k, v in prefs["show"].items()}
+        for k in ("close_to_tray", "start_hidden"):
+            if k in prefs:
+                self._cfg[k] = bool(prefs[k])
+        if isinstance(prefs.get("strip"), dict):
+            st = self._cfg["strip"]
+            for k in ("enabled", "labels"):
+                if k in prefs["strip"]:
+                    st[k] = bool(prefs["strip"][k])
+            if isinstance(prefs["strip"].get("items"), list):
+                st["items"] = [str(x) for x in prefs["strip"]["items"]]
+            if prefs["strip"].get("reset_pos"):
+                st["right"] = st["y"] = None
+            if self._desk:
+                self._desk.strip_changed()
+        if "autostart" in prefs:
+            try:
+                desktop.set_autostart(bool(prefs["autostart"]))
+            except OSError:
+                logging.exception("autostart")
+        save_config(self._cfg)
+        if self._desk:
+            self._desk.tray_menu_changed()
+        return True
+
+    def set_palette(self, pal):
+        """Цвета текущей темы — для полоски на панели задач."""
+        if self._desk and isinstance(pal, dict):
+            self._desk.set_palette(pal)
+        return True
+
+    def set_on_top(self, on):
+        self._cfg["on_top"] = bool(on)
+        save_config(self._cfg)
+        if self._window:
+            self._window.on_top = bool(on)
+        if self._desk:
+            self._desk.tray_menu_changed()
+        return self._cfg["on_top"]
+
+    def set_compact(self, on):
+        self._cfg["compact"] = bool(on)
+        save_config(self._cfg)
+        if self._window:
+            w, h = COMPACT_SIZE if on else full_size()
+            self._window.resize(w, h)
+        return self._cfg["compact"]
+
+    def minimize(self):
+        if self._cfg.get("close_to_tray", True):
+            self.hide_to_tray()
+        elif self._window:
+            self._window.minimize()
+
+    def close(self):
+        if self._cfg.get("close_to_tray", True):
+            self.hide_to_tray()
+        else:
+            self.quit()
+
+    def hide_to_tray(self):
+        self._remember_position()
+        if self._window:
+            self._window.hide()
+
+    def show_main(self, settings=False):
+        if not self._window:
+            return
+        self._window.show()
+        self._window.restore()
+        if settings:
+            self._window.evaluate_js("openSettings()")
+
+    def quit(self):
+        self._quitting = True
+        self._remember_position()
+        if self._desk:
+            self._desk.stop()
+        for w in list(webview.windows):
+            try:
+                w.destroy()
+            except Exception:
+                pass
+
+    def _on_closing(self):
+        """Alt+F4 / закрытие из панели задач: в трей, если так настроено."""
+        if self._quitting or not self._cfg.get("close_to_tray", True):
+            self._quitting = True
+            if self._desk:
+                self._desk.stop()
+            self._remember_position()
+            return True
+        threading.Thread(target=self.hide_to_tray, daemon=True).start()
+        return False
+
+    def _remember_position(self):
+        self._save_cache()
+        try:
+            self._cfg["x"], self._cfg["y"] = self._window.x, self._window.y
+            save_config(self._cfg)
+        except Exception:
+            pass
+
+
+def full_size():
+    """Высота под весь дашборд, но не больше экрана."""
+    w, h = FULL_SIZE
+    try:
+        h = min(h, int(webview.screens[0].height) - 80)
+    except Exception:
+        pass
+    return w, max(MIN_SIZE[1], h)
+
+
+def _n(v, d=0):
+    if v is None:
+        return "—"
+    return f"{v:,.{d}f}".replace(",", " ").replace(".", ",")
+
+
+def strip_chips(view, items, labels, pal):
+    """Плашки для полоски на панели задач: (цвет точки, подпись, значение, единица)."""
+    c = lambda k, fb="#888888": pal.get(k) or fb
+    faint = "#7d8494" if pal.get("dark", True) else "#a0a6b4"
+    if not view:
+        return [(c("warn", "#d9a83c"), "EcoFlow" if labels else "", "подключение…", "")]
+    v = view
+    soc = v["soc"]
+    soc_c = faint if soc is None else c("late") if soc < 15 else c("warn") if soc < 35 else c("done")
+    gv = v["ac_in"]["v"] or 0
+    vo = v["ac_out"]["v"] or 0
+    mins = v["minutes"]
+    eta = "полная" if v["mode"] == "full" else "—" if mins is None else (
+        f"{int(mins // 60)}ч {int(mins % 60):02d}м" if mins >= 60 else f"{int(mins)} мин")
+    table = {
+        "soc": ("Заряд", soc_c, _n(soc), "%"),
+        "in": ("Вход", c("done"), _n(v["w_in"]), "Вт"),
+        "out": ("Выход", c("accent"), _n(v["w_out"]), "Вт"),
+        "vin": ("Сеть", c("recv") if gv > 20 else faint, _n(gv) if gv > 20 else "нет", "В" if gv > 20 else ""),
+        "sun": ("Солнце", c("warn"), _n(v["solar"]["w"] or 0), "Вт"),
+        "eta": ("Время", c("done") if v["mode"] == "charging" else c("accent"), eta, ""),
+        "temp": ("Темп.", c("p75"), _n(v["battery"]["temp"]), "°C"),
+        "vout": ("AC вых.", c("accent") if vo > 20 else faint, _n(vo) if vo > 20 else "выкл.", "В" if vo > 20 else ""),
+        "amp": ("Ток", c("recv"), _n(v["battery"]["a"], 1), "А"),
+    }
+    out = []
+    for i in items:
+        if i in table:
+            lbl, col, val, unit = table[i]
+            out.append((col, lbl if labels else "", val, unit))
+    return out or [(None, "", "Выберите показатели в настройках", "")]
+
+
+DEFAULT_PALETTE = {"dark": True, "text": "#e6e9f2", "accent": "#5b8def", "done": "#3fb98a", "late": "#e0697a",
+                   "warn": "#d9a83c", "recv": "#9a8ce0", "p75": "#e2873a"}
+
+
+class Desktop:
+    """Значок в области уведомлений и полоска показателей поверх панели задач."""
+
+    def __init__(self, api):
+        self.api = api
+        self.cfg = api._cfg
+        self.palette = dict(DEFAULT_PALETTE)
+        self._stop = threading.Event()
+        self.tray = desktop.Tray(
+            on_open=lambda: api.show_main(), on_quit=api.quit,
+            items=[
+                ("Показатели на панели задач", self.toggle_strip, lambda: bool(self.cfg["strip"]["enabled"])),
+                ("Поверх всех окон", lambda: api.set_on_top(not self.cfg.get("on_top")), lambda: bool(self.cfg.get("on_top"))),
+                ("Настройки…", lambda: api.show_main(settings=True), None),
+            ])
+        from strip_native import TaskbarStrip
+        self.strip = TaskbarStrip(
+            get_chips=self._chips,
+            on_click=lambda: threading.Thread(target=api.show_main, daemon=True).start(),
+            on_moved=self._moved,
+            position=lambda: (self.cfg["strip"]["right"], self.cfg["strip"]["y"]) if self.cfg["strip"].get("right") is not None else None,
+            enabled=lambda: bool(self.cfg["strip"]["enabled"]),
+        )
+
+    def start(self):
+        self.tray.start()
+        self.strip.start()
+        threading.Thread(target=self._loop, daemon=True).start()
+
+    def stop(self):
+        self._stop.set()
+        self.strip.stop()
+        self.tray.stop()
+
+    def set_palette(self, pal):
+        self.palette = {**DEFAULT_PALETTE, **{k: pal[k] for k in DEFAULT_PALETTE if k in pal}}
+        self.palette["dark"] = bool(pal.get("dark", True))
+        self.strip.refresh()
+
+    def _chips(self):
+        c = self.api._client
+        snap = c.snapshot() if c else None
+        view = build_view(snap["data"]) if snap and snap["data"] else None
+        st = self.cfg["strip"]
+        return strip_chips(view, st["items"], st["labels"], self.palette), self.palette
+
+    def _moved(self, right, top):
+        self.cfg["strip"]["right"], self.cfg["strip"]["y"] = right, top
+        save_config(self.cfg)
+
+    def strip_changed(self):
+        reset = self.cfg["strip"].get("right") is None
+        self.strip.refresh(reset_pos=reset)
+
+    def toggle_strip(self):
+        self.cfg["strip"]["enabled"] = not self.cfg["strip"]["enabled"]
+        save_config(self.cfg)
+        self.strip.refresh()
+        self.tray_menu_changed()
+
+    def tray_menu_changed(self):
+        self.tray.refresh_menu()
+
+    def _loop(self):
+        while not self._stop.wait(3.0):
+            try:
+                self._update_tray()
+            except Exception:
+                logging.exception("tray update")
+
+    def _update_tray(self):
+        c = self.api._client
+        if not c:
+            self.tray.update(None, "#3fb98a", False, "EcoFlow Desk — не настроено")
+            return
+        snap = c.snapshot()
+        if not snap["data"]:
+            self.tray.update(None, "#3fb98a", False, "EcoFlow Desk — подключение…")
+            return
+        v = build_view(snap["data"])
+        soc = v["soc"]
+        color = "#e0697a" if soc is not None and soc < 15 else "#d9a83c" if soc is not None and soc < 35 else "#3fb98a"
+        online = snap["status"] == "online"
+        mode = {"charging": "заряжается", "discharging": "разряжается", "full": "заряжена", "idle": "ожидание"}[v["mode"]]
+        grid = v["ac_in"]["v"] or 0
+        parts = [f"DELTA 2: {round(soc)}%" if soc is not None else "DELTA 2", mode if online else "нет связи",
+                 f"вход {round(v['w_in'] or 0)} Вт, выход {round(v['w_out'] or 0)} Вт",
+                 f"сеть {round(grid)} В" if grid > 20 else "сети нет"]
+        self.tray.update(soc, color, online, "\n".join(parts))
+
+
+def main():
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    if not desktop.single_instance():
+        return
+    demo = os.getenv("ECOFLOW_DEMO") == "1" or "--demo" in sys.argv
+    api = Api(demo=demo)
+    start_hidden = "--tray" in sys.argv or bool(api._cfg.get("start_hidden"))
+    w, h = COMPACT_SIZE if api._cfg.get("compact") else full_size()
+    window = webview.create_window(
+        APP_NAME, resource("ui", "index.html"), js_api=api,
+        width=w, height=h, x=api._cfg.get("x"), y=api._cfg.get("y"), hidden=start_hidden,
+        frameless=True, easy_drag=False, resizable=True, min_size=COMPACT_SIZE,
+        on_top=bool(api._cfg.get("on_top")), background_color="#0d1220",
+    )
+    api._window = window
+    window.events.closing += api._on_closing
+    desk = Desktop(api)
+    api._desk = desk
+    webview.start(desk.start, gui="edgechromium", debug="--debug" in sys.argv)
+    desk.stop()
+    if api._client:
+        api._client.stop()
+
+
+if __name__ == "__main__":
+    main()
