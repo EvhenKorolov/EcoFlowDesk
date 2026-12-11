@@ -159,18 +159,21 @@ def render(chips, pal, scale, hover=False):
 
 
 class TaskbarStrip(threading.Thread):
-    """get_chips() -> (chips, palette); on_click(); on_moved(offset); offset() -> float | None; locked() -> bool.
+    """get_chips() -> (chips, palette); on_click(); on_moved(offset, monitor); place() -> (offset | None, monitor | None);
+    locked() -> bool.
 
-    Положение хранится как отступ правого края полоски от правого края панели задач в логических
-    пикселях (без учёта масштаба). Так полоска встаёт на то же место после перезагрузки, смены
-    разрешения или масштаба и перезапуска Проводника. По вертикали — всегда по центру панели.
+    Положение — монитор (имя вида DISPLAY2) и отступ правого края полоски от правого края панели
+    задач этого монитора в логических пикселях. Так полоска встаёт на то же место после перезагрузки,
+    смены разрешения или масштаба и перезапуска Проводника. По вертикали — всегда по центру панели.
+    Если монитора больше нет, полоска переходит на главную панель задач.
     """
 
-    def __init__(self, get_chips, on_click, on_moved, offset, enabled, locked=lambda: False):
+    def __init__(self, get_chips, on_click, on_moved, place, enabled, locked=lambda: False):
         super().__init__(daemon=True)
-        self.get_chips, self.on_click, self.on_moved, self.offset, self.enabled = get_chips, on_click, on_moved, offset, enabled
+        self.get_chips, self.on_click, self.on_moved, self.place, self.enabled = get_chips, on_click, on_moved, place, enabled
         self.locked = locked
-        self._drag = None          # (x окна при нажатии, x курсора при нажатии) во время перетаскивания
+        self._drag = None          # смещение курсора от левого края полоски во время перетаскивания
+        self._bar = None           # панель задач, на которой стоит полоска
         self._last_w = 0
         self.hwnd = None
         self._proc = WNDPROC(self._wndproc)    # держим ссылку, иначе сборщик мусора уронит окно
@@ -218,8 +221,8 @@ class TaskbarStrip(threading.Thread):
 
     def _tick(self):
         try:
-            bar, _ = desktop.taskbar_geometry()
-            want = self.enabled() and bar is not None and not desktop.fullscreen_app_active()   # при загрузке Windows ждём панель задач
+            want = (self.enabled() and bool(desktop.taskbars())           # при загрузке Windows ждём панель задач
+                    and not desktop.fullscreen_app_active(self.hwnd))
             if not want:
                 if self._shown:
                     user32.ShowWindow(self.hwnd, SW_HIDE)
@@ -271,20 +274,29 @@ class TaskbarStrip(threading.Thread):
             user32.ShowWindow(self.hwnd, SW_SHOWNOACTIVATE)
             self._shown = True
 
+    def _bar_for(self, monitor):
+        bars = desktop.taskbars()
+        if not bars:
+            return None
+        return next((b for b in bars if monitor and b.device == monitor), None) or next((b for b in bars if b.primary), bars[0])
+
+    @staticmethod
+    def _center(bar, x, w, h):
+        r = bar.rect
+        if r.bottom - r.top > r.right - r.left:                  # вертикальная панель — у нижнего края
+            return r.left + max(0, (r.right - r.left - w) // 2), r.bottom - h - 120
+        return int(max(r.left, min(r.right - w, x))), r.top + max(0, (r.bottom - r.top - h) // 2)
+
     def _place_for(self, w, h):
-        """Где должна стоять полоска шириной w: по сохранённому отступу или у часов."""
-        bar, _ = desktop.taskbar_geometry()
+        """Где должна стоять полоска шириной w: по сохранённому месту или у часов."""
+        off, monitor = self.place()
+        bar = self._bar_for(monitor)
         if not bar:
             return None
-        off = self.offset()
+        self._bar = bar
         if off is None:
-            return desktop.default_strip_pos(w, h)
-        x = bar.right - round(off * self._scale()) - w
-        x = max(bar.left, min(bar.right - w, x))
-        y = bar.top + max(0, (bar.bottom - bar.top - h) // 2)
-        if bar.bottom - bar.top > bar.right - bar.left:          # вертикальная панель — ставим у нижнего края
-            x, y = bar.left + max(0, (bar.right - bar.left - w) // 2), bar.bottom - h - 120
-        return int(x), int(y)
+            return desktop.default_strip_pos(w, h) if bar.primary else self._center(bar, bar.rect.right - w - 8, w, h)
+        return self._center(bar, bar.rect.right - round(off * bar.scale) - w, w, h)
 
     def _move(self, pos):
         self._pos = pos
@@ -310,14 +322,14 @@ class TaskbarStrip(threading.Thread):
             if self._press:
                 pt = wintypes.POINT()
                 user32.GetCursorPos(ctypes.byref(pt))
-                if self._drag is None and abs(pt.x - self._press[0]) > 4 and not self.locked():
-                    self._drag = (self._pos[0], self._press[0])
+                if self._drag is None and abs(pt.x - self._press[0]) + abs(pt.y - self._press[1]) > 4 and not self.locked():
+                    self._drag = self._press[0] - self._pos[0]
                 if self._drag is not None:
-                    bar, _ = desktop.taskbar_geometry()
-                    x = self._drag[0] + pt.x - self._drag[1]
+                    # полоска едет за курсором и перескакивает на панель задач того монитора, где курсор
+                    bar = desktop.taskbar_at(pt.x, pt.y) or self._bar or self._bar_for(None)
                     if bar:
-                        x = max(bar.left, min(bar.right - self._size[0], x))
-                    self._move((x, self._pos[1]))      # только вдоль панели задач
+                        self._bar = bar
+                        self._move(self._center(bar, pt.x - self._drag, *self._size))
             return 0
         if msg == WM_MOUSELEAVE:
             self._hover = False
@@ -328,9 +340,9 @@ class TaskbarStrip(threading.Thread):
             if self._drag is not None:
                 self._drag = None
                 self._press = None
-                bar, _ = desktop.taskbar_geometry()
+                bar = self._bar
                 if bar:
-                    self.on_moved(round((bar.right - (self._pos[0] + self._size[0])) / self._scale(), 1))
+                    self.on_moved(round((bar.rect.right - (self._pos[0] + self._size[0])) / bar.scale, 1), bar.device)
             elif self._press:
                 self._press = None
                 self.on_click()

@@ -31,6 +31,63 @@ class MONITORINFO(ctypes.Structure):
                 ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
 
 
+class MONITORINFOEXW(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
+                ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD), ("szDevice", wintypes.WCHAR * 32)]
+
+
+user32.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
+user32.MonitorFromPoint.restype = wintypes.HANDLE
+user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+user32.FindWindowExW.argtypes = [wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR]
+
+
+def monitor_device(hmon):
+    """Имя монитора (например DISPLAY2) — по нему запоминаем, на каком мониторе полоска."""
+    mi = MONITORINFOEXW(cbSize=ctypes.sizeof(MONITORINFOEXW))
+    return mi.szDevice if hmon and user32.GetMonitorInfoW(hmon, ctypes.byref(mi)) else ""
+
+
+def monitor_scale(hmon):
+    dpi, _y = ctypes.c_uint(96), ctypes.c_uint(96)
+    try:
+        ctypes.windll.shcore.GetDpiForMonitor(wintypes.HANDLE(hmon), 0, ctypes.byref(dpi), ctypes.byref(_y))
+    except Exception:
+        pass
+    return (dpi.value or 96) / 96
+
+
+class Taskbar:
+    def __init__(self, hwnd, primary):
+        self.hwnd, self.primary = hwnd, primary
+        self.rect = rect(hwnd)
+        self.monitor = user32.MonitorFromWindow(hwnd, 2)
+        self.device = monitor_device(self.monitor)
+        self.scale = monitor_scale(self.monitor)
+
+
+def taskbars():
+    """Все панели задач: главная и панели на других мониторах (если они включены)."""
+    out = []
+    main = user32.FindWindowW("Shell_TrayWnd", None)
+    if main:
+        out.append(Taskbar(main, True))
+    h = None
+    while True:
+        h = user32.FindWindowExW(None, h, "Shell_SecondaryTrayWnd", None)
+        if not h:
+            break
+        if user32.IsWindowVisible(h):
+            out.append(Taskbar(h, False))
+    return out
+
+
+def taskbar_at(x, y):
+    """Панель задач на мониторе, где находится точка (x, y), или None."""
+    mon = user32.MonitorFromPoint(wintypes.POINT(int(x), int(y)), 0)
+    return next((b for b in taskbars() if b.monitor == mon), None) if mon else None
+
+
 # ---------------------------------------------------------------- one instance
 _mutex = None
 
@@ -77,8 +134,8 @@ def keep_on_top(hwnd):
     user32.SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
 
 
-def fullscreen_app_active():
-    """Игра/видео на весь экран — тогда полоску прячем."""
+def fullscreen_app_active(on_hwnd=None):
+    """Игра/видео на весь экран (на мониторе окна on_hwnd, если задано) — тогда полоску прячем."""
     fg = user32.GetForegroundWindow()
     if not fg:
         return False
@@ -87,6 +144,8 @@ def fullscreen_app_active():
     if cls.value in ("Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"):
         return False
     mon = user32.MonitorFromWindow(fg, 2)
+    if on_hwnd and user32.MonitorFromWindow(on_hwnd, 2) != mon:
+        return False
     mi = MONITORINFO(cbSize=ctypes.sizeof(MONITORINFO))
     if not user32.GetMonitorInfoW(mon, ctypes.byref(mi)):
         return False

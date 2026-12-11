@@ -39,7 +39,8 @@ DEFAULT_CONFIG = {
     "close_to_tray": True,     # «Закрыть» и «Свернуть» прячут окно в область уведомлений
     "start_hidden": False,     # запускаться сразу в трей
     # полоска на панели задач; offset — отступ её правого края от правого края панели (логические px), None — у часов
-    "strip": {"enabled": True, "items": ["soc", "in", "out", "vin"], "labels": True, "offset": None, "locked": False},
+    "strip": {"enabled": True, "items": ["soc", "in", "out", "vin"], "labels": True, "offset": None, "monitor": None,
+              "locked": False},
 }
 
 
@@ -438,7 +439,7 @@ class Api:
             if isinstance(prefs["strip"].get("items"), list):
                 st["items"] = [str(x) for x in prefs["strip"]["items"]]
             if prefs["strip"].get("reset_pos"):
-                st["offset"] = None
+                st["offset"] = st["monitor"] = None
             if self._desk:
                 self._desk.strip_changed()
         if "autostart" in prefs:
@@ -609,7 +610,7 @@ class Desktop:
             get_chips=self._chips,
             on_click=lambda: threading.Thread(target=api.show_main, daemon=True).start(),
             on_moved=self._moved,
-            offset=lambda: self.cfg["strip"].get("offset"),
+            place=lambda: (self.cfg["strip"].get("offset"), self.cfg["strip"].get("monitor")),
             enabled=lambda: bool(self.cfg["strip"]["enabled"]),
             locked=lambda: bool(self.cfg["strip"].get("locked")),
         )
@@ -638,10 +639,10 @@ class Desktop:
         st = self.cfg["strip"]
         return strip_chips(view, st["items"], st["labels"], self.palette), self.palette
 
-    def _moved(self, offset):
-        self.cfg["strip"]["offset"] = offset
+    def _moved(self, offset, monitor):
+        self.cfg["strip"]["offset"], self.cfg["strip"]["monitor"] = offset, monitor
         save_config(self.cfg)
-        logging.info("strip moved: %s px from the taskbar's right edge", offset)
+        logging.info("strip moved: %s, %s px from the taskbar's right edge", monitor, offset)
 
     def toggle_lock(self):
         self.cfg["strip"]["locked"] = not self.cfg["strip"].get("locked")
