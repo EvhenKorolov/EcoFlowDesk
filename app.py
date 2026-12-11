@@ -34,6 +34,8 @@ DEFAULT_CONFIG = {
     "show": {},          # id показателя -> False, если скрыт (по умолчанию всё видно)
     "collapsed": {},           # id раздела -> True, если свёрнут
     "range": 6,                # окно графиков, часов: 1 / 6 / 24
+    "order": [],               # порядок разделов (id), перетаскивание мышью
+    "notify": {"grid": True, "sound": True},
     "close_to_tray": True,     # «Закрыть» и «Свернуть» прячут окно в область уведомлений
     "start_hidden": False,     # запускаться сразу в трей
     "strip": {"enabled": True, "items": ["soc", "in", "out", "vin"], "labels": True,
@@ -52,8 +54,9 @@ def load_config():
         with open(CONFIG_PATH, encoding="utf-8") as f:
             saved = json.load(f)
         strip = {**cfg["strip"], **(saved.pop("strip", None) or {})}
+        notify = {**cfg["notify"], **(saved.pop("notify", None) or {})}
         cfg.update(saved)
-        cfg["strip"] = strip
+        cfg["strip"], cfg["notify"] = strip, notify
     except Exception:
         pass
     if not cfg["sn"]:
@@ -170,6 +173,16 @@ def build_view(d):
         "keys": len(d),
     }
     return view
+
+
+def fmt_dur(sec):
+    m = int(round(sec / 60))
+    if m < 60:
+        return f"{max(1, m)} мин"
+    h, m = divmod(m, 60)
+    if h >= 24:
+        return f"{h // 24} д {h % 24} ч"
+    return f"{h} ч {m} мин" if m else f"{h} ч"
 
 
 def history_point(views, now):
@@ -358,6 +371,12 @@ class Api:
             "hist_rev": self._hist_rev, "sn": self._cfg.get("sn", ""),
         }
 
+    def test_notify(self, kind="off"):
+        """Кнопка «Показать пример» в настройках."""
+        if self._desk:
+            self._desk.notify_grid(kind == "on", demo=True)
+        return True
+
     def get_history(self):
         """Точки за сутки, шаг 30 с. JS запрашивает только когда меняется hist_rev."""
         with self._lock:
@@ -387,6 +406,12 @@ class Api:
         """Тема и видимые показатели — без переподключения к станции."""
         if isinstance(prefs.get("collapsed"), dict):
             self._cfg["collapsed"] = {str(k): True for k, v in prefs["collapsed"].items() if v}
+        if isinstance(prefs.get("order"), list):
+            self._cfg["order"] = [str(x) for x in prefs["order"]][:40]
+        if isinstance(prefs.get("notify"), dict):
+            for k in ("grid", "sound"):
+                if k in prefs["notify"]:
+                    self._cfg["notify"][k] = bool(prefs["notify"][k])
         if prefs.get("range") in (1, 6, 24):
             self._cfg["range"] = prefs["range"]
         if "theme" in prefs:
@@ -564,6 +589,11 @@ class Desktop:
                 ("Поверх всех окон", lambda: api.set_on_top(not self.cfg.get("on_top")), lambda: bool(self.cfg.get("on_top"))),
                 ("Настройки…", lambda: api.show_main(settings=True), None),
             ])
+        from toast_native import Toaster
+        self.toaster = Toaster(on_click=lambda: api.show_main(), palette=lambda: self.palette)
+        self._grid = None            # True/False — есть ли сеть; None — ещё не знаем
+        self._grid_since = time.time()
+        self._grid_pending = None
         from strip_native import TaskbarStrip
         self.strip = TaskbarStrip(
             get_chips=self._chips,
@@ -576,11 +606,13 @@ class Desktop:
     def start(self):
         self.tray.start()
         self.strip.start()
+        self.toaster.start()
         threading.Thread(target=self._loop, daemon=True).start()
 
     def stop(self):
         self._stop.set()
         self.strip.stop()
+        self.toaster.stop()
         self.tray.stop()
 
     def set_palette(self, pal):
@@ -638,6 +670,66 @@ class Desktop:
                  f"вход {round(v['w_in'] or 0)} Вт, выход {round(v['w_out'] or 0)} Вт",
                  f"сеть {round(grid)} В" if grid > 20 else "сети нет"]
         self.tray.update(soc, color, online, "\n".join(parts))
+        self._watch_grid(v, online)
+
+    # ---- оповещения о сети ----
+    def _watch_grid(self, v, online):
+        if not online or self.api._demo:
+            self._grid_pending = None
+            return
+        state = (v["ac_in"]["v"] or 0) > 20
+        now = time.time()
+        if self._grid is None:
+            self._grid, self._grid_since = state, now
+            return
+        if state == self._grid:
+            self._grid_pending = None
+            return
+        if self._grid_pending is None:          # ждём подтверждения, чтобы не реагировать на скачок
+            self._grid_pending = now
+            return
+        if now - self._grid_pending < 5:
+            return
+        was = now - self._grid_since
+        self._grid, self._grid_since, self._grid_pending = state, now, None
+        self.notify_grid(state, was=was, view=v)
+
+    def notify_grid(self, on, was=None, view=None, demo=False):
+        if not demo and not self.cfg["notify"].get("grid", True):
+            return
+        if view is None:
+            c = self.api._client
+            snap = c.snapshot() if c else None
+            view = build_view(snap["data"]) if snap and snap["data"] else None
+        if demo and was is None:
+            was = 2 * 3600 + 17 * 60
+        soc = view["soc"] if view else None
+        chips = []
+        if soc is not None:
+            chips.append(("Заряд", f"{round(soc)} %"))
+        if on:
+            title = "Свет появился"
+            body = f"Сети не было {fmt_dur(was)}" if was else "Станция снова питается от сети"
+            if view and (view["ac_in"]["v"] or 0) > 20:
+                chips.append(("Сеть", f"{round(view['ac_in']['v'])} В"))
+            if view and soc is not None and soc < 99:
+                chips.append(("Зарядка", "идёт"))
+        else:
+            title = "Свет отключили"
+            body = "Станция перешла на батарею" + (f" · сеть была {fmt_dur(was)}" if was and was < 7 * 86400 else "")
+            out = (view or {}).get("w_out") or 0
+            if soc is not None and out > 5:
+                chips.append(("Хватит на", fmt_dur(soc / 100 * CAPACITY_WH / out * 3600)))
+            if view:
+                chips.append(("Нагрузка", f"{round(out)} Вт"))
+        self.toaster.show("on" if on else "off", title, body, chips)
+        if self.cfg["notify"].get("sound", True):
+            try:
+                import winsound
+                winsound.PlaySound("SystemNotification" if on else "SystemExclamation",
+                                   winsound.SND_ALIAS | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
+            except Exception:
+                pass
 
 
 def main():
