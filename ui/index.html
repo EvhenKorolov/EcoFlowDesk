@@ -581,8 +581,8 @@ function buildBarPane() {
   const items = st.items || [];
   const sw = (id, name, on) => `<label class="check"><input type="checkbox" data-k="${id}" ${on ? 'checked' : ''}><span class="box"></span>${name}</label>`;
   $('barPane').innerHTML = `
-    <p class="hint">Полоска с показателями поверх панели задач, рядом с часами. Перетащите её мышью куда удобно; щелчок открывает окно.</p>
-    <div class="checks">${sw('strip.enabled', 'Показывать на панели задач', st.enabled !== false)}${sw('strip.labels', 'Подписи у значений', st.labels !== false)}</div>
+    <p class="hint">Полоска с показателями поверх панели задач. Перетащите её мышью вдоль панели куда удобно — место запомнится и сохранится после перезагрузки Windows. Щелчок открывает окно.</p>
+    <div class="checks">${sw('strip.enabled', 'Показывать на панели задач', st.enabled !== false)}${sw('strip.labels', 'Подписи у значений', st.labels !== false)}${sw('strip.locked', 'Закрепить на месте', !!st.locked)}</div>
     <div class="sub-h">Что выводить</div>
     <div class="checks">${STRIP_METRICS.map(([id, n]) => `<label class="check"><input type="checkbox" data-item="${id}" ${items.includes(id) ? 'checked' : ''}><span class="box"></span>${n}</label>`).join('')}</div>
     <p class="hint"><button type="button" class="link" id="stripReset">Вернуть полоску к часам</button></p>
@@ -992,7 +992,7 @@ function mockApi() {
     soc = Math.max(5, Math.min(100, soc + (win - load) * 30 / 3600 / 1024 * 100));
     hist.push({ t, in: win, out: load, soc, vin: grid ? 228 + Math.random() * 4 : 0, sun, ac: load * .85, usb: load * .12, car: load * .03, tb: 26 + win / 200, ti: 38 + load / 25 + win / 100 });
   }
-  let mcfg = { email: 'demo@example.com', password: '••••••••', sn: 'R331DEMO0000001', api_host: 'api.ecoflow.com', theme: new URLSearchParams(location.search).get('theme') || 'dark', show: {}, collapsed: {}, range: 6, order: [], notify: { grid: true, sound: true }, strip: { enabled: true, items: ['soc', 'in', 'out', 'vin'], labels: true }, close_to_tray: true, start_hidden: false, autostart: false, compact: location.search.includes('compact') };
+  let mcfg = { email: 'demo@example.com', password: '••••••••', sn: 'R331DEMO0000001', api_host: 'api.ecoflow.com', theme: new URLSearchParams(location.search).get('theme') || 'dark', show: {}, collapsed: {}, range: 6, order: [], notify: { grid: true, sound: true }, strip: { enabled: true, items: ['soc', 'in', 'out', 'vin'], labels: true, locked: false }, close_to_tray: true, start_hidden: false, autostart: false, compact: location.search.includes('compact') };
   return {
     get_config: async () => mcfg,
     get_history: async () => hist,

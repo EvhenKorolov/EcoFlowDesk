@@ -25,8 +25,8 @@ WS_POPUP = 0x80000000
 WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_NOACTIVATE = 0x80000, 0x80, 0x8, 0x08000000
 WM_DESTROY, WM_CLOSE, WM_TIMER = 0x2, 0x10, 0x113
 WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONUP = 0x200, 0x201, 0x202, 0x205
-WM_NCLBUTTONDOWN, WM_MOUSEACTIVATE, WM_MOUSELEAVE, WM_DPICHANGED = 0xA1, 0x21, 0x2A3, 0x2E0
-HTCAPTION, MA_NOACTIVATE, ULW_ALPHA, AC_SRC_ALPHA = 2, 3, 2, 1
+WM_MOUSEACTIVATE, WM_MOUSELEAVE, WM_DPICHANGED = 0x21, 0x2A3, 0x2E0
+MA_NOACTIVATE, ULW_ALPHA, AC_SRC_ALPHA = 3, 2, 1
 SW_HIDE, SW_SHOWNOACTIVATE = 0, 4
 TME_LEAVE = 2
 
@@ -67,6 +67,7 @@ user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, w
 user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
 user32.SetTimer.argtypes = [wintypes.HWND, ctypes.c_size_t, wintypes.UINT, ctypes.c_void_p]
 user32.SetCapture.argtypes = [wintypes.HWND]
+user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT]
 user32.GetDC.argtypes = [wintypes.HWND]
 user32.GetDC.restype = wintypes.HDC
 user32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
@@ -158,11 +159,19 @@ def render(chips, pal, scale, hover=False):
 
 
 class TaskbarStrip(threading.Thread):
-    """get_chips() -> (chips, palette); on_click(); on_moved(right, top); position() -> (right, y) | None."""
+    """get_chips() -> (chips, palette); on_click(); on_moved(offset); offset() -> float | None; locked() -> bool.
 
-    def __init__(self, get_chips, on_click, on_moved, position, enabled):
+    Положение хранится как отступ правого края полоски от правого края панели задач в логических
+    пикселях (без учёта масштаба). Так полоска встаёт на то же место после перезагрузки, смены
+    разрешения или масштаба и перезапуска Проводника. По вертикали — всегда по центру панели.
+    """
+
+    def __init__(self, get_chips, on_click, on_moved, offset, enabled, locked=lambda: False):
         super().__init__(daemon=True)
-        self.get_chips, self.on_click, self.on_moved, self.position, self.enabled = get_chips, on_click, on_moved, position, enabled
+        self.get_chips, self.on_click, self.on_moved, self.offset, self.enabled = get_chips, on_click, on_moved, offset, enabled
+        self.locked = locked
+        self._drag = None          # (x окна при нажатии, x курсора при нажатии) во время перетаскивания
+        self._last_w = 0
         self.hwnd = None
         self._proc = WNDPROC(self._wndproc)    # держим ссылку, иначе сборщик мусора уронит окно
         self._last = None
@@ -175,8 +184,6 @@ class TaskbarStrip(threading.Thread):
 
     # --- из других потоков ---
     def refresh(self, reset_pos=False):
-        if reset_pos:
-            self._pos = None
         self._dirty = True
 
     def stop(self):
@@ -205,13 +212,14 @@ class TaskbarStrip(threading.Thread):
 
     def _scale(self):
         try:
-            return user32.GetDpiForWindow(self.hwnd) / 96
+            return (user32.GetDpiForWindow(self.hwnd) or 96) / 96
         except Exception:
             return 1.0
 
     def _tick(self):
         try:
-            want = self.enabled() and not desktop.fullscreen_app_active()
+            bar, _ = desktop.taskbar_geometry()
+            want = self.enabled() and bar is not None and not desktop.fullscreen_app_active()   # при загрузке Windows ждём панель задач
             if not want:
                 if self._shown:
                     user32.ShowWindow(self.hwnd, SW_HIDE)
@@ -222,6 +230,10 @@ class TaskbarStrip(threading.Thread):
             if key != self._last or self._dirty or not self._shown:
                 self._last, self._dirty = key, False
                 self._paint(chips, pal)
+            elif self._drag is None:
+                pos = self._place_for(*self._size)          # панель задач сдвинулась или сменилось разрешение
+                if pos and pos != self._pos:
+                    self._move(pos)
             desktop.keep_on_top(self.hwnd)   # панель задач тоже «поверх всех» — возвращаемся наверх
         except Exception:
             import logging
@@ -230,15 +242,12 @@ class TaskbarStrip(threading.Thread):
     def _paint(self, chips, pal):
         img = render(chips, pal, self._scale(), self._hover)
         w, h = img.size
-        if self._pos is None:
-            saved = self.position()
-            if saved:
-                self._pos = (saved[0] - w, saved[1])
-            else:
-                self._pos = desktop.default_strip_pos(w, h)
-        elif w != self._size[0]:
-            self._pos = (self._pos[0] + self._size[0] - w, self._pos[1])   # держим правый край
         self._size = (w, h)
+        if self._drag is not None and self._pos:
+            self._pos = (self._pos[0] + (self._last_w or w) - w, self._pos[1])
+        else:
+            self._pos = self._place_for(w, h) or self._pos or (100, 100)
+        self._last_w = w
         # premultiplied BGRA для UpdateLayeredWindow
         r, g, b, a = img.split()
         r, g, b = (ImageChops.multiply(c, a) for c in (r, g, b))
@@ -262,6 +271,25 @@ class TaskbarStrip(threading.Thread):
             user32.ShowWindow(self.hwnd, SW_SHOWNOACTIVATE)
             self._shown = True
 
+    def _place_for(self, w, h):
+        """Где должна стоять полоска шириной w: по сохранённому отступу или у часов."""
+        bar, _ = desktop.taskbar_geometry()
+        if not bar:
+            return None
+        off = self.offset()
+        if off is None:
+            return desktop.default_strip_pos(w, h)
+        x = bar.right - round(off * self._scale()) - w
+        x = max(bar.left, min(bar.right - w, x))
+        y = bar.top + max(0, (bar.bottom - bar.top - h) // 2)
+        if bar.bottom - bar.top > bar.right - bar.left:          # вертикальная панель — ставим у нижнего края
+            x, y = bar.left + max(0, (bar.right - bar.left - w) // 2), bar.bottom - h - 120
+        return int(x), int(y)
+
+    def _move(self, pos):
+        self._pos = pos
+        user32.SetWindowPos(self.hwnd, None, int(pos[0]), int(pos[1]), 0, 0, 0x1 | 0x4 | 0x10)   # NOSIZE|NOZORDER|NOACTIVATE
+
     def _wndproc(self, hwnd, msg, wp, lp):
         if msg == WM_TIMER:
             self._tick()
@@ -282,22 +310,29 @@ class TaskbarStrip(threading.Thread):
             if self._press:
                 pt = wintypes.POINT()
                 user32.GetCursorPos(ctypes.byref(pt))
-                if abs(pt.x - self._press[0]) + abs(pt.y - self._press[1]) > 4:
-                    self._press = None
-                    user32.ReleaseCapture()
-                    user32.SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, 0)   # системное перетаскивание
-                    r = desktop.rect(hwnd)
-                    self._pos = (r.left, r.top)
-                    self.on_moved(r.right, r.top)
+                if self._drag is None and abs(pt.x - self._press[0]) > 4 and not self.locked():
+                    self._drag = (self._pos[0], self._press[0])
+                if self._drag is not None:
+                    bar, _ = desktop.taskbar_geometry()
+                    x = self._drag[0] + pt.x - self._drag[1]
+                    if bar:
+                        x = max(bar.left, min(bar.right - self._size[0], x))
+                    self._move((x, self._pos[1]))      # только вдоль панели задач
             return 0
         if msg == WM_MOUSELEAVE:
             self._hover = False
             self._tick()
             return 0
         if msg == WM_LBUTTONUP:
-            if self._press:
+            user32.ReleaseCapture()
+            if self._drag is not None:
+                self._drag = None
                 self._press = None
-                user32.ReleaseCapture()
+                bar, _ = desktop.taskbar_geometry()
+                if bar:
+                    self.on_moved(round((bar.right - (self._pos[0] + self._size[0])) / self._scale(), 1))
+            elif self._press:
+                self._press = None
                 self.on_click()
             return 0
         if msg == WM_RBUTTONUP:

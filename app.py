@@ -38,8 +38,8 @@ DEFAULT_CONFIG = {
     "notify": {"grid": True, "sound": True},
     "close_to_tray": True,     # «Закрыть» и «Свернуть» прячут окно в область уведомлений
     "start_hidden": False,     # запускаться сразу в трей
-    "strip": {"enabled": True, "items": ["soc", "in", "out", "vin"], "labels": True,
-              "right": None, "y": None},   # полоска на панели задач; right — правый край, физ. пиксели
+    # полоска на панели задач; offset — отступ её правого края от правого края панели (логические px), None — у часов
+    "strip": {"enabled": True, "items": ["soc", "in", "out", "vin"], "labels": True, "offset": None, "locked": False},
 }
 
 
@@ -56,6 +56,15 @@ def load_config():
         strip = {**cfg["strip"], **(saved.pop("strip", None) or {})}
         notify = {**cfg["notify"], **(saved.pop("notify", None) or {})}
         cfg.update(saved)
+        if strip.get("offset") is None and strip.get("right") is not None:     # старый формат: абсолютный x
+            try:
+                bar, _ = desktop.taskbar_geometry()
+                if bar:
+                    strip["offset"] = max(0, bar.right - strip["right"])
+            except Exception:
+                pass
+        strip.pop("right", None)
+        strip.pop("y", None)
         cfg["strip"], cfg["notify"] = strip, notify
     except Exception:
         pass
@@ -423,13 +432,13 @@ class Api:
                 self._cfg[k] = bool(prefs[k])
         if isinstance(prefs.get("strip"), dict):
             st = self._cfg["strip"]
-            for k in ("enabled", "labels"):
+            for k in ("enabled", "labels", "locked"):
                 if k in prefs["strip"]:
                     st[k] = bool(prefs["strip"][k])
             if isinstance(prefs["strip"].get("items"), list):
                 st["items"] = [str(x) for x in prefs["strip"]["items"]]
             if prefs["strip"].get("reset_pos"):
-                st["right"] = st["y"] = None
+                st["offset"] = None
             if self._desk:
                 self._desk.strip_changed()
         if "autostart" in prefs:
@@ -586,6 +595,7 @@ class Desktop:
             on_open=lambda: api.show_main(), on_quit=api.quit,
             items=[
                 ("Показатели на панели задач", self.toggle_strip, lambda: bool(self.cfg["strip"]["enabled"])),
+                ("Закрепить полоску на месте", self.toggle_lock, lambda: bool(self.cfg["strip"].get("locked"))),
                 ("Поверх всех окон", lambda: api.set_on_top(not self.cfg.get("on_top")), lambda: bool(self.cfg.get("on_top"))),
                 ("Настройки…", lambda: api.show_main(settings=True), None),
             ])
@@ -599,8 +609,9 @@ class Desktop:
             get_chips=self._chips,
             on_click=lambda: threading.Thread(target=api.show_main, daemon=True).start(),
             on_moved=self._moved,
-            position=lambda: (self.cfg["strip"]["right"], self.cfg["strip"]["y"]) if self.cfg["strip"].get("right") is not None else None,
+            offset=lambda: self.cfg["strip"].get("offset"),
             enabled=lambda: bool(self.cfg["strip"]["enabled"]),
+            locked=lambda: bool(self.cfg["strip"].get("locked")),
         )
 
     def start(self):
@@ -627,13 +638,18 @@ class Desktop:
         st = self.cfg["strip"]
         return strip_chips(view, st["items"], st["labels"], self.palette), self.palette
 
-    def _moved(self, right, top):
-        self.cfg["strip"]["right"], self.cfg["strip"]["y"] = right, top
+    def _moved(self, offset):
+        self.cfg["strip"]["offset"] = offset
         save_config(self.cfg)
+        logging.info("strip moved: %s px from the taskbar's right edge", offset)
+
+    def toggle_lock(self):
+        self.cfg["strip"]["locked"] = not self.cfg["strip"].get("locked")
+        save_config(self.cfg)
+        self.tray_menu_changed()
 
     def strip_changed(self):
-        reset = self.cfg["strip"].get("right") is None
-        self.strip.refresh(reset_pos=reset)
+        self.strip.refresh()
 
     def toggle_strip(self):
         self.cfg["strip"]["enabled"] = not self.cfg["strip"]["enabled"]
