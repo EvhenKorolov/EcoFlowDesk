@@ -183,6 +183,9 @@ body.compact .flow { display: none; }
 .kpi .val { margin-top: 4px; font-size: 21px; font-weight: 700; letter-spacing: -.3px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .kpi .val small { font-size: 12px; font-weight: 600; color: var(--muted); margin-left: 3px; }
 .kpi .val.none { font-size: 15px; color: var(--faint); font-weight: 600; padding-top: 4px; }
+.kpi .hz { margin-top: 2px; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.kpi .hz b { color: var(--text); font-weight: 650; }
+.kpi .hz.warn b { color: var(--warn); }
 .c-in { color: var(--done); } .c-out { color: var(--accent-ink); } .c-sun { color: var(--warn); } .c-grid { color: var(--recv); }
 
 /* ===== порты ===== */
@@ -411,6 +414,7 @@ body.compact .mini-io { display: flex; }
           <div data-mini="m_in">Вход<b class="c-in" id="mIn">—</b></div>
           <div data-mini="m_out">Выход<b class="c-out" id="mOut">—</b></div>
           <div data-mini="m_vin">Сеть<b class="c-grid" id="mVin">—</b></div>
+          <div data-mini="m_hz">Частота<b id="mHz">—</b></div>
         </div>
       </div>
     </div>
@@ -418,7 +422,7 @@ body.compact .mini-io { display: flex; }
     <div class="kpis full-only" id="kpis">
       <div class="glass kpi" data-show="k_in"><div class="lbl"><i style="background:var(--done)"></i>Вход</div><div class="val c-in" id="kIn">—</div></div>
       <div class="glass kpi" data-show="k_out"><div class="lbl"><i style="background:var(--out)"></i>Выход</div><div class="val c-out" id="kOut">—</div></div>
-      <div class="glass kpi" data-show="k_vin"><div class="lbl"><i style="background:var(--recv)"></i>Сеть</div><div class="val c-grid" id="kVin">—</div></div>
+      <div class="glass kpi" data-show="k_vin"><div class="lbl"><i style="background:var(--recv)"></i>Сеть</div><div class="val c-grid" id="kVin">—</div><div class="hz" id="kHz" data-show="k_hz"></div></div>
       <div class="glass kpi" data-show="k_sun"><div class="lbl"><i style="background:var(--warn)"></i>Солнце</div><div class="val c-sun" id="kSun">—</div></div>
       <div class="glass kpi" data-show="k_vout"><div class="lbl"><i style="background:var(--accent)"></i>AC выход</div><div class="val c-out" id="kVout">—</div></div>
       <div class="glass kpi" data-show="k_temp"><div class="lbl"><i style="background:var(--p75)"></i>Батарея</div><div class="val" id="kTemp">—</div></div>
@@ -547,13 +551,13 @@ let api = null, cfg = {}, live = [], lastState = null, hist = [], histRev = null
 /* ---------- какие показатели выводить ---------- */
 const SHOW_GROUPS = [
   { title: 'Главный блок', items: [['hero_eta', 'Время до полной / до разряда'], ['hero_energy', 'Запас энергии, Вт·ч'], ['hero_flow', 'Поток энергии']] },
-  { title: 'Плитки', items: [['k_in', 'Вход, Вт'], ['k_out', 'Выход, Вт'], ['k_vin', 'Напряжение сети'], ['k_sun', 'Солнце, Вт'], ['k_vout', 'Напряжение выхода AC'], ['k_temp', 'Температура батареи']] },
+  { title: 'Плитки', items: [['k_in', 'Вход, Вт'], ['k_out', 'Выход, Вт'], ['k_vin', 'Напряжение сети'], ['k_hz', 'Частота сети (под напряжением)'], ['k_sun', 'Солнце, Вт'], ['k_vout', 'Напряжение выхода AC'], ['k_temp', 'Температура батареи']] },
   { title: 'Блоки', items: [['p_ports', 'Входы и выходы'], ['p_chart', 'График мощности'], ['p_soc', 'Заряд и прогноз'], ['p_grid', 'Сеть за сутки'], ['p_energy', 'Энергия по часам'], ['p_load', 'Нагрузка'], ['p_battery', 'Батарея'], ['p_temp', 'Температуры']] },
   { title: 'Входы и выходы', items: [['r_acin', 'AC вход'], ['r_solar', 'Солнце'], ['r_acout', 'AC выход'], ['r_usba', 'USB-A'], ['r_usbc', 'USB-C'], ['r_car', '12 В авто']] },
   { title: 'Батарея', items: [['b_v', 'Напряжение'], ['b_a', 'Ток'], ['b_cells', 'Ячейки'], ['b_temp', 'Темп. батареи'], ['b_tinv', 'Темп. инвертора'], ['b_tmppt', 'Темп. MPPT'], ['b_cycles', 'Циклы'], ['b_cap', 'Ёмкость'], ['b_acchg', 'Лимит AC-заряда'], ['b_soh', 'Здоровье (SOH)']] },
-  { title: 'Мини-виджет', items: [['m_eta', 'Время'], ['m_in', 'Вход'], ['m_out', 'Выход'], ['m_vin', 'Напряжение сети']] },
+  { title: 'Мини-виджет', items: [['m_eta', 'Время'], ['m_in', 'Вход'], ['m_out', 'Выход'], ['m_vin', 'Напряжение сети'], ['m_hz', 'Частота сети']] },
 ];
-const SHOW_DEFAULT_OFF = ['k_vout', 'k_temp'];
+const SHOW_DEFAULT_OFF = ['k_vout', 'k_temp', 'm_hz'];
 const shown = id => (cfg.show && id in cfg.show) ? cfg.show[id] : !SHOW_DEFAULT_OFF.includes(id);
 function applyShow() {
   const compact = document.body.classList.contains('compact');
@@ -574,7 +578,7 @@ function buildShowPane() {
   $('showReset').onclick = () => { cfg.show = {}; api.save_prefs({ show: {} }); applyShow(); buildShowPane(); };
 }
 /* ---------- панель задач и трей ---------- */
-const STRIP_METRICS = [['soc', 'Заряд, %'], ['in', 'Вход, Вт'], ['out', 'Выход, Вт'], ['vin', 'Напряжение сети'], ['sun', 'Солнце, Вт'],
+const STRIP_METRICS = [['soc', 'Заряд, %'], ['in', 'Вход, Вт'], ['out', 'Выход, Вт'], ['vin', 'Напряжение сети'], ['hz', 'Частота сети'], ['sun', 'Солнце, Вт'],
   ['eta', 'Время до полной / до разряда'], ['temp', 'Темп. батареи'], ['vout', 'Напряжение выхода AC'], ['amp', 'Ток батареи']];
 function buildBarPane() {
   const st = cfg.strip || {};
@@ -707,6 +711,11 @@ function render(st) {
   const vinHtml = gv ? unit(gv, 'В') : 'нет сети';
   $('kIn').innerHTML = unit(v.w_in, 'Вт'); $('kOut').innerHTML = unit(v.w_out, 'Вт'); $('kSun').innerHTML = unit(v.solar.w ?? 0, 'Вт');
   $('kVin').innerHTML = vinHtml; $('kVin').classList.toggle('none', !gv);
+  const hz = gv && v.ac_in.hz ? v.ac_in.hz : 0;
+  $('kHz').innerHTML = hz ? `<b>${nf(hz, hz % 1 ? 1 : 0)}</b> Гц` : '';
+  $('kHz').classList.toggle('warn', !!hz && Math.abs(hz - 50) > 1);   // норма 50 ± 1 Гц
+  $('kHz').title = hz ? (Math.abs(hz - 50) > 1 ? 'Частота вне нормы 49–51 Гц' : 'Частота в норме') : '';
+  $('mHz').innerHTML = hz ? unit(hz, 'Гц') : '<small style="margin:0">—</small>';
   const vo = v.ac_out && v.ac_out.v > 20 ? v.ac_out.v : 0;
   $('kVout').innerHTML = vo ? unit(vo, 'В') : 'выкл.'; $('kVout').classList.toggle('none', !vo);
   $('kTemp').innerHTML = unit(v.battery.temp, '°C');

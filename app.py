@@ -205,7 +205,7 @@ def history_point(views, now):
         "t": int(now),
         "in": avg(lambda v: v["w_in"]), "out": avg(lambda v: v["w_out"]),
         "soc": round(last["soc"], 1) if last["soc"] is not None else None,
-        "vin": avg(lambda v: v["ac_in"]["v"]), "sun": avg(lambda v: v["solar"]["w"]),
+        "vin": avg(lambda v: v["ac_in"]["v"]), "hz": avg(lambda v: v["ac_in"]["hz"]), "sun": avg(lambda v: v["solar"]["w"]),
         "ac": avg(lambda v: v["ac_out"]["w"]), "usb": avg(lambda v: (v["usb_a"] or 0) + (v["usb_c"] or 0)),
         "car": avg(lambda v: v["car"]["w"]),
         "tb": last["battery"]["temp"], "ti": last["temps"]["inv"],
@@ -229,7 +229,7 @@ def demo_history(now):
             w_in = load
         soc = max(5, min(100, soc + (w_in - load) * HISTORY_STEP / 3600 / CAPACITY_WH * 100))
         pts.append({"t": int(t), "in": round(w_in, 1), "out": round(load, 1), "soc": round(soc, 1),
-                    "vin": round(228 + random.uniform(-4, 4), 1) if grid else 0.0, "sun": round(sun, 1),
+                    "vin": round(228 + random.uniform(-4, 4), 1) if grid else 0.0, "hz": 50.0 if grid else 0.0, "sun": round(sun, 1),
                     "ac": round(load * .85, 1), "usb": round(load * .12, 1), "car": round(load * .03, 1),
                     "tb": round(26 + (w_in / 200) + random.uniform(-.4, .4), 1),
                     "ti": round(38 + load / 25 + (w_in / 100), 1)})
@@ -557,6 +557,7 @@ def strip_chips(view, items, labels, pal):
     soc = v["soc"]
     soc_c = faint if soc is None else c("late") if soc < 15 else c("warn") if soc < 35 else c("done")
     gv = v["ac_in"]["v"] or 0
+    hz = v["ac_in"]["hz"] or 0
     vo = v["ac_out"]["v"] or 0
     mins = v["minutes"]
     eta = "полная" if v["mode"] == "full" else "—" if mins is None else (
@@ -566,6 +567,7 @@ def strip_chips(view, items, labels, pal):
         "in": ("Вход", c("done"), _n(v["w_in"]), "Вт"),
         "out": ("Выход", c("accent"), _n(v["w_out"]), "Вт"),
         "vin": ("Сеть", c("recv") if gv > 20 else faint, _n(gv) if gv > 20 else "нет", "В" if gv > 20 else ""),
+        "hz": ("Частота", c("recv") if gv > 20 and hz else faint, _n(hz) if gv > 20 and hz else "—", "Гц" if gv > 20 and hz else ""),
         "sun": ("Солнце", c("warn"), _n(v["solar"]["w"] or 0), "Вт"),
         "eta": ("Время", c("done") if v["mode"] == "charging" else c("accent"), eta, ""),
         "temp": ("Темп.", c("p75"), _n(v["battery"]["temp"]), "°C"),
@@ -685,7 +687,8 @@ class Desktop:
         grid = v["ac_in"]["v"] or 0
         parts = [f"DELTA 2: {round(soc)}%" if soc is not None else "DELTA 2", mode if online else "нет связи",
                  f"вход {round(v['w_in'] or 0)} Вт, выход {round(v['w_out'] or 0)} Вт",
-                 f"сеть {round(grid)} В" if grid > 20 else "сети нет"]
+                 (f"сеть {round(grid)} В, {round(v['ac_in']['hz'])} Гц" if v["ac_in"]["hz"] else f"сеть {round(grid)} В")
+                 if grid > 20 else "сети нет"]
         self.tray.update(soc, color, online, "\n".join(parts))
         self._watch_grid(v, online)
 
@@ -729,6 +732,8 @@ class Desktop:
             body = f"Сети не было {fmt_dur(was)}" if was else "Станция снова питается от сети"
             if view and (view["ac_in"]["v"] or 0) > 20:
                 chips.append(("Сеть", f"{round(view['ac_in']['v'])} В"))
+                if view["ac_in"]["hz"]:
+                    chips.append(("Частота", f"{round(view['ac_in']['hz'])} Гц"))
             if view and soc is not None and soc < 99:
                 chips.append(("Зарядка", "идёт"))
         else:

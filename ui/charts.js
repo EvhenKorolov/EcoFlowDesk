@@ -194,7 +194,7 @@ function chartGrid(box, stats, list, hist, v) {
   const offTime = offs.reduce((a, s) => a + (s.end - Math.max(s.start, from)), 0);
   const onTime = segs.filter(s => s.st === 'on').reduce((a, s) => a + (s.end - Math.max(s.start, from)), 0);
   const last = segs[segs.length - 1];
-  const nowTxt = v && v.ac_in ? (v.ac_in.v > 20 ? `есть ${nfc(v.ac_in.v)} В` : 'нет') : '—';
+  const nowTxt = v && v.ac_in ? (v.ac_in.v > 20 ? `есть ${nfc(v.ac_in.v)} В${v.ac_in.hz ? ` · ${nfc(v.ac_in.hz)} Гц` : ''}` : 'нет') : '—';
   stats.innerHTML = [
     ['Сейчас', `${nowTxt}${last && last.st !== 'na' ? ` <small>· ${dur(now - last.start)}</small>` : ''}`],
     ['Отключений', `${offs.length}`],
