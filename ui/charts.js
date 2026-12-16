@@ -134,12 +134,12 @@ function chartSoc(box, info, pts, hours, v) {
   const net = (v.w_in || 0) - (v.w_out || 0);
   const target = net > 3 ? (lim.max_soc || 100) : net < -3 ? (lim.min_soc || 0) : null;
   let fc = null, txt;
-  if (target != null && Math.abs(target - v.soc) > .5) {
-    const hrs = Math.abs(target - v.soc) / 100 * 1024 / Math.abs(net);
+  if (target != null && v.capacity_wh && Math.abs(target - v.soc) > .5) {
+    const hrs = Math.abs(target - v.soc) / 100 * v.capacity_wh / Math.abs(net);
     fc = { t: now + hrs * 3600, soc: target };
     txt = net > 0 ? `При текущей мощности ${target < 100 ? `до ${target}%` : 'полная'} к <b>${hm(fc.t)}</b> (через ${dur(hrs * 3600)})`
       : `При текущей нагрузке ${nfc(v.w_out)} Вт хватит до <b>${hm(fc.t)}</b> (${dur(hrs * 3600)})`;
-  } else txt = v.soc >= 99 ? 'Батарея полная' : 'Нагрузки нет — заряд держится';
+  } else txt = v.soc >= 99 ? 'Батарея полная' : target == null ? 'Нагрузки нет — заряд держится' : '';
   // скорость за последний час
   const hr = pts.filter(p => p.t >= now - 3600 && p.soc != null);
   if (hr.length > 10) {

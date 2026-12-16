@@ -1,4 +1,4 @@
-"""EcoFlow Desk — виджет для EcoFlow DELTA 2 в стиле «Рапорт-Контроль»."""
+"""EcoFlow Desk — виджет для станций EcoFlow (DELTA 2, DELTA 3) в стиле «Рапорт-Контроль»."""
 
 import json
 import logging
@@ -20,6 +20,12 @@ CONFIG_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "E
 CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
 CACHE_PATH = os.path.join(CONFIG_DIR, "last.json")   # последние значения и график — видны сразу при запуске
 CAPACITY_WH = 1024             # DELTA 2
+# ёмкость по модели: сначала более длинные названия; первые символы SN — если станцию переименовали
+CAPACITIES = [("DELTA 3 MAX", 2048), ("DELTA 3 ULTRA", 3072), ("DELTA 3 1500", 1536), ("DELTA 3", 1024),
+              ("DELTA 2 MAX", 2048), ("DELTA 2", 1024), ("DELTA PRO 3", 4096), ("DELTA PRO ULTRA", 6144),
+              ("DELTA PRO", 3600), ("RIVER 2 MAX", 512), ("RIVER 2 PRO", 768), ("RIVER 2", 256),
+              ("RIVER 3 PLUS", 286), ("RIVER 3", 245)]
+SN_CAPACITIES = {"R331": 1024, "D3M1": 2048}
 HISTORY_STEP = 30              # seconds per history point
 HISTORY_POINTS = 24 * 3600 // HISTORY_STEP  # сутки
 
@@ -29,6 +35,7 @@ COMPACT_SIZE = (390, 176)
 
 DEFAULT_CONFIG = {
     "email": "", "password": "", "sn": "", "api_host": "api.ecoflow.com",
+    "device": "",              # SN станции, открытой в окне; пусто — основная (sn)
     "on_top": False, "compact": False, "x": None, "y": None,
     "theme": "dark",
     "show": {},          # id показателя -> False, если скрыт (по умолчанию всё видно)
@@ -111,7 +118,110 @@ def num(d, *keys, scale=1.0, default=None):
     return default
 
 
-def build_view(d):
+def capacity_of(sn, name):
+    """Ёмкость батареи, Вт·ч, или None для незнакомой модели."""
+    cap = SN_CAPACITIES.get((sn or "")[:4])
+    return cap or next((c for key, c in CAPACITIES if key in (name or "").upper()), None)
+
+
+def estimate_minutes(mode, soc, net, cap, floor=0):
+    """Время по энергии и мощности — если станция его не прислала. net = вход − выход, Вт."""
+    if soc is None or not cap or abs(net) <= 5:
+        return None
+    if mode == "charging":
+        return cap * (100 - soc) / 100 / net * 60
+    if mode == "discharging":
+        return cap * max(0, soc - floor) / 100 / -net * 60
+    return None
+
+
+def snap_view(snap):
+    """Снимок станции -> значения для интерфейса; None, пока данных нет."""
+    d = snap["data"]
+    if not d:
+        return None
+    cap = capacity_of(snap.get("sn"), snap.get("name"))
+    if any(k.startswith("v3.") for k in d):
+        return build_view_v3(d, cap)
+    return build_view(d, cap)
+
+
+def build_view_v3(d, cap):
+    """Ключи станций с протоколом protobuf (DELTA 3) -> та же структура, что у DELTA 2."""
+    g = lambda *keys, **kw: num(d, *("v3." + k for k in keys), **kw)
+    # мощность выходов приходит со знаком минус
+    w = lambda *keys: sum(abs(g(k, default=0)) for k in keys)
+    # напряжение в разных прошивках — в милливольтах или вольтах
+    volts = lambda x: None if x is None else x / 1000 if x > 1000 else x
+    packs = sorted({k.split(".")[0] for k in d if k.startswith("v3bms")})
+    b = lambda key: d.get(f"{packs[0]}.{key}") if packs else None
+    first = lambda *vals: next((x for x in vals if x is not None), None)
+    on = lambda flow: None if flow is None else int(int(flow) & 3 in (2, 3))
+    amps = lambda watts, v: watts / v if watts is not None and v and v > 5 else None    # ток считаем сами: единицы в прошивках разные
+
+    soc = g("cms_batt_soc", "bms_batt_soc")
+    w_in, w_out = g("pow_in_sum_w", default=0), abs(g("pow_out_sum_w", default=0))
+    max_soc, min_soc = g("cms_max_chg_soc"), g("cms_min_dsg_soc")
+    if soc is not None and soc >= 100 and w_in >= w_out:
+        mode = "full"
+    elif w_in > w_out + 3:
+        mode = "charging"
+    else:
+        mode = "discharging" if w_out > 0 else "idle"
+    mins = g("cms_chg_rem_time", "bms_chg_rem_time") if mode == "charging" else \
+        g("cms_dsg_rem_time", "bms_dsg_rem_time") if mode == "discharging" else None
+    if mins is not None and not 0 < mins < 5999:
+        mins = None
+    if mins is None:
+        mins = estimate_minutes(mode, soc, w_in - w_out, cap, min_soc or 0)
+
+    sun = g("pow_get_pv"), g("pow_get_pv2")
+    sun = None if sun == (None, None) else (sun[0] or 0) + (sun[1] or 0)
+    usb_a, usb_c = w("pow_get_qcusb1", "pow_get_qcusb2"), w("pow_get_typec1", "pow_get_typec2", "pow_get_typec3")
+    car = w("pow_get_12v")
+    ac_out = g("pow_get_ac_out")
+    ac_out = abs(ac_out) if ac_out is not None else max(0, w_out - usb_a - usb_c - car)
+    ac_flows = [f for f in (on(g("flow_info_ac_out")), on(g("flow_info_ac2_out"))) if f is not None]
+    ac_on = max(ac_flows) if ac_flows else None
+    v_in, v_out, v_pv = g("plug_in_info_ac_in_vol"), g("plug_in_info_ac_out_vol"), g("plug_in_info_pv_vol")
+    v_bat = volts(first(g("bms_batt_vol", "cms_batt_vol"), b("vol")))
+    v_in, v_out, v_pv = volts(v_in), volts(v_out), volts(v_pv)
+    ac_in = g("pow_get_ac_in")
+    plugged = g("plug_in_info_ac_in_flag")
+    if v_in is not None and plugged == 0:
+        v_in = 0.0
+    w_bat = g("pow_get_bms")                    # плюс — заряд, минус — разряд
+    mv = lambda x: None if x is None else x / 1000
+    return {
+        "soc": soc, "mode": mode, "minutes": mins,
+        "energy_wh": round(cap * soc / 100) if cap and soc is not None else None, "capacity_wh": cap,
+        "w_in": w_in, "w_out": w_out,
+        "ac_in": {"w": ac_in, "v": v_in, "a": amps(ac_in, v_in), "hz": g("plug_in_info_ac_in_feq"), "plugged": plugged},
+        "ac_out": {"w": ac_out, "v": v_out, "a": amps(ac_out, v_out),
+                   "hz": g("plug_in_info_ac_out_freq", "ac_out_freq"), "on": ac_on, "xboost": g("xboost_en")},
+        "solar": {"w": sun, "v": v_pv, "a": amps(g("pow_get_pv"), v_pv)},
+        "usb_a": usb_a, "usb_c": usb_c,
+        "car": {"w": car, "on": on(g("flow_info_12v"))},
+        "battery": {
+            "v": v_bat, "a": amps(w_bat, v_bat),
+            "temp": first(b("temp"), g("bms_max_cell_temp")),
+            "cell_min_t": first(g("bms_min_cell_temp"), b("min_cell_temp")),
+            "cell_max_t": first(g("bms_max_cell_temp"), b("max_cell_temp")),
+            "cell_min_v": mv(first(g("bms_min_cell_vol"), b("min_cell_vol"))),
+            "cell_max_v": mv(first(g("bms_max_cell_vol"), b("max_cell_vol"))),
+            "cycles": b("cycles"), "soh": first(g("bms_batt_soh"), b("soh")),
+            "remain_mah": first(g("bms_remain_cap"), b("remain_cap")),
+            "full_mah": first(g("bms_full_cap"), b("full_cap")),
+            "design_mah": first(g("bms_design_cap"), b("design_cap")),
+        },
+        "temps": {"inv": g("temp_pcs_ac", "temp_pcs_dc"), "mppt": g("temp_pv"),
+                  "bat": first(b("temp"), g("bms_max_cell_temp"))},
+        "limits": {"max_soc": max_soc, "min_soc": min_soc, "ac_chg_w": g("plug_in_info_ac_in_chg_pow_max")},
+        "fan": None, "keys": len(d),
+    }
+
+
+def build_view(d, cap=CAPACITY_WH):
     """Сырые ключи DELTA 2 -> понятные значения для интерфейса."""
     soc = num(d, "bms_bmsStatus.f32ShowSoc", "pd.soc", "bms_emsStatus.f32LcdShowSoc", "bms_bmsStatus.soc")
     w_in = num(d, "pd.wattsInSum", "inv.inputWatts", default=0)
@@ -134,19 +244,17 @@ def build_view(d):
     if mins is not None and (mins <= 0 or mins >= 5999):
         mins = None
     # если станция не прислала время — оценка по энергии и мощности
-    if mins is None and soc is not None:
-        if mode == "charging" and w_in - w_out > 5:
-            mins = CAPACITY_WH * (100 - soc) / 100 / (w_in - w_out) * 60
-        elif mode == "discharging" and w_out > 5:
-            floor = num(d, "bms_emsStatus.minDsgSoc", default=0)
-            mins = CAPACITY_WH * max(0, soc - floor) / 100 / w_out * 60
+    if mins is None:
+        mins = estimate_minutes(mode, soc, (w_in - w_out) if mode == "charging" else -w_out, cap,
+                                num(d, "bms_emsStatus.minDsgSoc", default=0))
 
     ac_on = num(d, "pd.acEnabled", "inv.cfgAcEnabled")
     view = {
         "soc": soc,
         "mode": mode,
         "minutes": mins,
-        "energy_wh": round(CAPACITY_WH * soc / 100) if soc is not None else None,
+        "energy_wh": round(cap * soc / 100) if cap and soc is not None else None,
+        "capacity_wh": cap,
         "w_in": w_in,
         "w_out": w_out,
         "ac_in": {"w": num(d, "inv.inputWatts"), "v": num(d, "inv.acInVol", scale=.001),
@@ -212,6 +320,23 @@ def history_point(views, now):
     }
 
 
+class History:
+    """Точки за сутки одной станции."""
+
+    def __init__(self):
+        self.points = deque(maxlen=HISTORY_POINTS)
+        self.rev = 0
+        self._acc = []
+        self._t = 0
+
+    def add(self, view, now):
+        self._acc.append(view)
+        if now - self._t >= HISTORY_STEP:
+            self.points.append(history_point(self._acc, now))
+            self._acc, self._t = [], now
+            self.rev += 1
+
+
 def demo_history(now):
     """Сутки правдоподобных данных для демо: отключения света по графику, зарядка от сети и солнца."""
     pts, soc = [], 70.0
@@ -241,7 +366,8 @@ def demo_history(now):
 
 # ---------------------------------------------------------------- demo data
 class DemoClient:
-    """Имитация данных DELTA 2 — для проверки интерфейса без станции (ECOFLOW_DEMO=1)."""
+    """Имитация двух станций — для проверки интерфейса без станции (ECOFLOW_DEMO=1)."""
+    sn = "R331DEMO00000001"
 
     def __init__(self):
         self.t0 = time.time()
@@ -253,8 +379,27 @@ class DemoClient:
     def stop(self):
         pass
 
-    def snapshot(self):
+    def device_list(self):
+        from ecoflow_client import Device
+        devs = [Device(self.sn, "DELTA 2"), Device("D3M1DEMO00000002", "DELTA 3 Max Plus", shared=True)]
+        for dev in devs:
+            dev.soc = self.soc if dev.sn == self.sn else 81
+            dev.status = lambda conn: "online"
+        return devs
+
+    def snapshot(self, sn=None):
         t = time.time() - self.t0
+        if sn == "D3M1DEMO00000002":
+            out = 310 + 40 * math.sin(t / 19)
+            d = {"cms_batt_soc": 81.0, "pow_in_sum_w": 96.0, "pow_out_sum_w": out, "pow_get_ac_in": 0.0,
+                 "pow_get_pv": 96.0, "pow_get_ac_out": -(out - 34), "pow_get_typec1": -22.0, "pow_get_qcusb1": -12.0,
+                 "flow_info_ac_out": 14, "plug_in_info_ac_in_flag": 0, "plug_in_info_ac_in_vol": 0.0,
+                 "plug_in_info_ac_out_vol": 230.0, "plug_in_info_ac_out_freq": 50, "bms_batt_vol": 52.6,
+                 "pow_get_bms": 96 - out, "bms_batt_soh": 100.0, "bms_full_cap": 40000, "bms_remain_cap": 32400,
+                 "bms_min_cell_vol": 3288, "bms_max_cell_vol": 3291, "bms_min_cell_temp": 24, "bms_max_cell_temp": 26,
+                 "temp_pcs_ac": 37.0, "cms_max_chg_soc": 100, "cms_min_dsg_soc": 10}
+            return {"sn": sn, "name": "DELTA 3 Max Plus", "shared": True, "age": 1.0, "status": "online", "error": "",
+                    "data": {"v3." + k: v for k, v in d.items()}}
         w_in = max(0, 420 + 180 * math.sin(t / 40) + random.uniform(-15, 15))
         w_out = max(0, 160 + 60 * math.sin(t / 17) + random.uniform(-10, 10))
         self.soc = min(100, max(5, self.soc + (w_in - w_out) / 1024 / 36))
@@ -279,7 +424,7 @@ class DemoClient:
             "bms_emsStatus.maxChargeSoc": 100, "bms_emsStatus.minDsgSoc": 5,
             "mppt.cfgChgWatts": 1200, "inv.outTemp": 41, "mppt.mpptTemp": 33, "bms_emsStatus.fanLevel": 1,
         }
-        return {"data": d, "age": 1.0, "status": "online", "error": ""}
+        return {"sn": self.sn, "name": "DELTA 2", "shared": False, "data": d, "age": 1.0, "status": "online", "error": ""}
 
 
 # ---------------------------------------------------------------- JS API
@@ -291,15 +436,11 @@ class Api:
         self._window = None
         self._desk = None            # Desktop: трей и полоска
         self._quitting = False
-        self._history = deque(maxlen=HISTORY_POINTS)
-        self._hist_acc = []
-        self._hist_rev = 0
-        self._hist_t = 0
+        self._hist = {}              # SN -> History
         self._lock = threading.Lock()
-        self._cache = self._load_cache()
+        self._cache = {} if demo else self._load_cache()
         if demo:
-            self._history.extend(demo_history(time.time()))
-            self._hist_rev = 1
+            self._history(DemoClient.sn).points.extend(demo_history(time.time()))
         self._restart_client()
         threading.Thread(target=self._history_loop, daemon=True).start()
 
@@ -311,37 +452,56 @@ class Api:
         if self._demo:
             self._client = DemoClient()
         elif self._cfg.get("email") and self._cfg.get("password") and self._cfg.get("sn"):
-            cache = self._cache if self._cache.get("sn") == self._cfg["sn"] else {}
+            cache = self._cache if self._cfg["sn"] in self._cache else {}      # другой аккаунт — чужие данные не нужны
             self._client = EcoFlowClient(self._cfg["email"], self._cfg["password"], self._cfg["sn"],
-                                        self._cfg.get("api_host") or "api.ecoflow.com",
-                                        cached=cache.get("data"), cached_at=cache.get("t", 0))
+                                        self._cfg.get("api_host") or "api.ecoflow.com", cached=cache)
             self._client.start()
 
+    def _history(self, sn):
+        return self._hist.setdefault(sn, History())
+
+    def _selected(self):
+        """SN станции, открытой в окне. Если доступ к ней отозван — основная."""
+        c, sn = self._client, self._cfg.get("device")
+        return sn if c and sn and any(d.sn == sn for d in c.device_list()) else (c.sn if c else "")
+
+    def _load_cache_fresh(self):
+        with self._lock:
+            self._hist.clear()
+            return self._load_cache()
+
     def _load_cache(self):
+        """{sn: {name, shared, data, t}}; история раскладывается по станциям."""
         try:
             with open(CACHE_PATH, encoding="utf-8") as f:
                 cache = json.load(f)
-            if cache.get("sn") != self._cfg.get("sn"):
-                return {}
+            if "devices" not in cache:              # формат до 1.3: одна станция
+                cache = {"devices": {cache["sn"]: cache}}
             cutoff = time.time() - HISTORY_POINTS * HISTORY_STEP
-            self._history.extend(p for p in cache.get("history", []) if p.get("t", 0) >= cutoff)
-            return cache
+            for sn, dev in cache["devices"].items():
+                self._history(sn).points.extend(p for p in dev.pop("history", []) if p.get("t", 0) >= cutoff)
+            return cache["devices"]
         except Exception:
             return {}
 
     def _save_cache(self):
         c = self._client
-        if self._demo or not isinstance(c, EcoFlowClient) or not c.last_update:
+        if not isinstance(c, EcoFlowClient):
             return
         try:
-            with c.lock:
-                data = dict(c.data)
-            with self._lock:
-                hist = list(self._history)
+            out = {}
+            for dev in c.device_list():
+                with c.lock:
+                    data = dict(dev.data)
+                with self._lock:
+                    hist = list(self._history(dev.sn).points)
+                out[dev.sn] = {"name": dev.name, "shared": dev.shared, "t": dev.last_update, "data": data, "history": hist}
+            if not any(d["data"] for d in out.values()):
+                return
             os.makedirs(CONFIG_DIR, exist_ok=True)
             tmp = CACHE_PATH + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
-                json.dump({"sn": self._cfg.get("sn"), "t": c.last_update, "data": data, "history": hist}, f)
+                json.dump({"devices": out}, f)
             os.replace(tmp, CACHE_PATH)
         except Exception:
             logging.exception("cache save failed")
@@ -350,36 +510,44 @@ class Api:
         last_save = time.time()
         while True:
             time.sleep(5)
-            if time.time() - last_save > 60:
-                self._save_cache()
-                last_save = time.time()
-            c = self._client
-            if not c:
-                continue
-            snap = c.snapshot()
-            if snap["status"] != "online":
-                continue
-            v = build_view(snap["data"])
-            self._hist_acc.append(v)
-            now = time.time()
-            if now - self._hist_t >= HISTORY_STEP:
-                acc, self._hist_acc = self._hist_acc, []
-                with self._lock:
-                    self._history.append(history_point(acc, now))
-                    self._hist_rev += 1
-                self._hist_t = now
+            try:
+                if time.time() - last_save > 60:
+                    self._save_cache()
+                    last_save = time.time()
+                c = self._client
+                for dev in c.device_list() if c else []:
+                    snap = c.snapshot(dev.sn)
+                    view = snap_view(snap) if snap["status"] == "online" else None
+                    if view:
+                        with self._lock:
+                            self._history(dev.sn).add(view, time.time())
+            except Exception:
+                logging.exception("history")
 
     # --- exposed to JS ---
     def get_state(self):
         c = self._client
         if not c:
             return {"configured": False, "status": "setup", "demo": self._demo}
-        snap = c.snapshot()
+        snap = c.snapshot(self._selected())
+        view = snap_view(snap)
+        devices = []
+        for dev in c.device_list():
+            v = view if dev.sn == snap["sn"] else snap_view(c.snapshot(dev.sn))
+            soc = v["soc"] if v and v["soc"] is not None else dev.soc
+            devices.append({"sn": dev.sn, "name": dev.name, "shared": dev.shared, "soc": soc,
+                            "status": dev.status(getattr(c, "status", "online"))})
         return {
             "configured": True, "demo": self._demo, "status": snap["status"], "error": snap["error"],
-            "age": snap["age"], "view": build_view(snap["data"]) if snap["data"] else None,
-            "hist_rev": self._hist_rev, "sn": self._cfg.get("sn", ""),
+            "age": snap["age"], "view": view, "hist_rev": f'{snap["sn"]}:{self._history(snap["sn"]).rev}',
+            "sn": snap["sn"], "name": snap["name"], "shared": snap["shared"], "devices": devices,
         }
+
+    def select_device(self, sn):
+        """Открыть станцию в окне. Полоска, значок и оповещения остаются за основной."""
+        self._cfg["device"] = "" if self._client and sn == self._client.sn else str(sn)
+        save_config(self._cfg)
+        return True
 
     def test_notify(self, kind="off"):
         """Кнопка «Показать пример» в настройках."""
@@ -390,7 +558,7 @@ class Api:
     def get_history(self):
         """Точки за сутки, шаг 30 с. JS запрашивает только когда меняется hist_rev."""
         with self._lock:
-            return list(self._history)
+            return list(self._history(self._selected()).points)
 
     def get_config(self):
         c = json.loads(json.dumps(self._cfg))
@@ -406,8 +574,9 @@ class Api:
         if pw and pw != "••••••••":
             self._cfg["password"] = pw
         save_config(self._cfg)
-        self._history.clear()
-        self._hist_rev += 1
+        self._save_cache()
+        self._cache = self._load_cache_fresh()
+        self._cfg["device"] = ""
         self._demo = False
         self._restart_client()
         return True
@@ -637,7 +806,7 @@ class Desktop:
     def _chips(self):
         c = self.api._client
         snap = c.snapshot() if c else None
-        view = build_view(snap["data"]) if snap and snap["data"] else None
+        view = snap_view(snap) if snap else None
         st = self.cfg["strip"]
         return strip_chips(view, st["items"], st["labels"], self.palette), self.palette
 
@@ -679,13 +848,14 @@ class Desktop:
         if not snap["data"]:
             self.tray.update(None, "#3fb98a", False, "EcoFlow Desk — подключение…")
             return
-        v = build_view(snap["data"])
+        v = snap_view(snap)
         soc = v["soc"]
         color = "#e0697a" if soc is not None and soc < 15 else "#d9a83c" if soc is not None and soc < 35 else "#3fb98a"
         online = snap["status"] == "online"
         mode = {"charging": "заряжается", "discharging": "разряжается", "full": "заряжена", "idle": "ожидание"}[v["mode"]]
         grid = v["ac_in"]["v"] or 0
-        parts = [f"DELTA 2: {round(soc)}%" if soc is not None else "DELTA 2", mode if online else "нет связи",
+        name = snap["name"][:24]
+        parts = [f"{name}: {round(soc)}%" if soc is not None else name, mode if online else "нет связи",
                  f"вход {round(v['w_in'] or 0)} Вт, выход {round(v['w_out'] or 0)} Вт",
                  (f"сеть {round(grid)} В, {round(v['ac_in']['hz'])} Гц" if v["ac_in"]["hz"] else f"сеть {round(grid)} В")
                  if grid > 20 else "сети нет"]
@@ -720,7 +890,7 @@ class Desktop:
         if view is None:
             c = self.api._client
             snap = c.snapshot() if c else None
-            view = build_view(snap["data"]) if snap and snap["data"] else None
+            view = snap_view(snap) if snap else None
         if demo and was is None:
             was = 2 * 3600 + 17 * 60
         soc = view["soc"] if view else None
@@ -740,8 +910,8 @@ class Desktop:
             title = "Свет отключили"
             body = "Станция перешла на батарею" + (f" · сеть была {fmt_dur(was)}" if was and was < 7 * 86400 else "")
             out = (view or {}).get("w_out") or 0
-            if soc is not None and out > 5:
-                chips.append(("Хватит на", fmt_dur(soc / 100 * CAPACITY_WH / out * 3600)))
+            if soc is not None and out > 5 and view["capacity_wh"]:
+                chips.append(("Хватит на", fmt_dur(soc / 100 * view["capacity_wh"] / out * 3600)))
             if view:
                 chips.append(("Нагрузка", f"{round(out)} Вт"))
         self.toaster.show("on" if on else "off", title, body, chips)

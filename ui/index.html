@@ -49,6 +49,25 @@ button:focus-visible { outline: 2px solid rgba(var(--accent-rgb), .7); outline-o
 .titlebar { position: relative; z-index: 5; height: var(--tb-h); display: flex; align-items: center; gap: 9px; padding-left: 12px; }
 .tb-logo { width: 20px; height: 20px; flex: none; }
 .tb-title { font-weight: 650; font-size: 13px; white-space: nowrap; }
+.dev-btn { display: inline-flex; align-items: center; gap: 6px; flex: none; max-width: 184px; height: 24px; padding: 0 8px; margin-left: -4px;
+  border: 1px solid var(--edge); border-radius: 7px; background: var(--surface); font-weight: 650; font-size: 12.5px; cursor: pointer; }
+.dev-btn:hover, .dev-btn[aria-expanded=true] { background: var(--surface-hover); }
+.dev-btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dev-btn svg { width: 9px; flex: none; fill: none; stroke: var(--muted); stroke-width: 1.5; transition: transform .2s; }
+.dev-btn[aria-expanded=true] svg { transform: rotate(180deg); }
+.dev-menu { position: fixed; z-index: 15; top: calc(var(--tb-h) + 2px); left: 10px; width: min(330px, calc(100vw - 20px)); max-height: calc(100vh - var(--tb-h) - 12px); overflow: auto;
+  padding: 5px; border-radius: 12px; border: 1px solid var(--edge); background: rgb(var(--base-rgb)); box-shadow: 0 18px 40px -12px var(--drop); animation: pop .18s ease; }
+.dev { display: grid; grid-template-columns: 10px 1fr auto; align-items: center; gap: 2px 10px; width: 100%; padding: 7px 10px; border: 0; border-radius: 8px; background: transparent; text-align: left; cursor: pointer; }
+.dev:hover { background: var(--surface-hover); }
+.dev.on { background: rgba(var(--accent-rgb), .16); }
+.dev .nm { font-weight: 600; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dev .st { grid-column: 2; color: var(--muted); font-size: 11px; }
+.dev .soc { grid-column: 3; grid-row: 1 / span 2; font-weight: 700; font-size: 14px; font-variant-numeric: tabular-nums; }
+.nodata { display: none; padding: 34px 24px; text-align: center; }
+.nodata h3 { margin: 0 0 6px; font-size: 15px; overflow-wrap: anywhere; } .nodata p { margin: 0 auto; max-width: 330px; color: var(--muted); font-size: 12.5px; line-height: 1.5; }
+#dash.no-view > :not(.nodata):not(.foot) { display: none !important; }
+#dash.no-view > .nodata { display: block; }
+body.compact .nodata { padding: 16px 14px; } body.compact .nodata p { font-size: 11.5px; }
 .tb-unit { color: var(--faint); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tb-drag { flex: 1; align-self: stretch; }
 .tb-btns { display: flex; align-self: stretch; }
@@ -349,7 +368,8 @@ body.compact .mini-io { display: flex; }
     <rect x="1" y="1" width="22" height="22" rx="6" fill="url(#lg)"/>
     <path d="M13.2 4.5 7.4 13.1h4.1l-1 6.4 5.9-8.7h-4.1z" fill="#0d1220"/>
   </svg>
-  <div class="tb-title pywebview-drag-region">EcoFlow DELTA 2</div>
+  <div class="tb-title pywebview-drag-region" id="tbTitle">EcoFlow</div>
+  <button class="dev-btn hidden" id="devBtn" title="Выбрать станцию" aria-haspopup="listbox" aria-expanded="false"><span id="devName"></span><svg viewBox="0 0 10 6" aria-hidden="true"><path d="m1 1 4 4 4-4"/></svg></button>
   <div class="dot connecting" id="dot" title=""></div>
   <div class="tb-unit pywebview-drag-region" id="tbUnit"></div>
   <div class="tb-drag pywebview-drag-region"></div>
@@ -362,19 +382,21 @@ body.compact .mini-io { display: flex; }
   </div>
 </header>
 
+<div class="dev-menu hidden" id="devMenu" role="listbox" aria-label="Станции"></div>
 <main class="view" id="view">
   <section class="welcome hidden" id="welcome">
     <svg width="64" height="64" viewBox="0 0 24 24" aria-hidden="true">
       <rect x="1" y="1" width="22" height="22" rx="6" fill="url(#lg)"/>
       <path d="M13.2 4.5 7.4 13.1h4.1l-1 6.4 5.9-8.7h-4.1z" fill="#0d1220"/>
     </svg>
-    <h2>Подключите DELTA 2</h2>
+    <h2>Подключите станцию</h2>
     <p>Нужны логин и пароль от приложения EcoFlow и серийный номер станции — данные идут через облако EcoFlow, как в приложении на телефоне.</p>
     <button class="btn-new" id="bSetup"><span class="orb"><svg viewBox="0 0 24 24"><path d="M12 6.5v11M6.5 12h11"/></svg></span>Настроить подключение</button>
   </section>
 
   <section id="dash" class="hidden" style="display:contents">
     <div class="banner hidden full-only" id="banner"></div>
+    <div class="glass nodata"><h3 id="ndTitle"></h3><p id="ndText"></p></div>
 
     <div class="glass hero" id="hero">
       <div class="ring" id="ring">
@@ -523,7 +545,8 @@ body.compact .mini-io { display: flex; }
         <p class="hint">Те же данные, что в мобильном приложении EcoFlow. Хранятся только на этом компьютере (%APPDATA%\EcoFlowDesk).</p>
         <div class="field"><label for="fEmail">E-mail аккаунта EcoFlow</label><input id="fEmail" type="email" spellcheck="false"></div>
         <div class="field"><label for="fPass">Пароль</label><input id="fPass" type="password"></div>
-        <div class="field"><label for="fSn">Серийный номер DELTA 2 (на корпусе или в приложении)</label><input id="fSn" spellcheck="false" placeholder="R331…"></div>
+        <div class="field"><label for="fSn">Серийный номер основной станции (на корпусе или в приложении)</label><input id="fSn" spellcheck="false" placeholder="R331…"></div>
+        <p class="hint">Остальные станции аккаунта, в том числе те, к которым вам открыли доступ, появятся в списке в заголовке окна. Полоска на панели задач, значок и оповещения показывают основную станцию.</p>
         <div class="field"><label for="fHost">Сервер</label>
           <select id="fHost"><option value="api.ecoflow.com">Глобальный — api.ecoflow.com</option><option value="api-e.ecoflow.com">Европа — api-e.ecoflow.com</option></select></div>
       </div>
@@ -663,6 +686,35 @@ const ICON = {
 };
 const MODE = { charging: 'Заряжается', discharging: 'Разряжается', full: 'Заряжена', idle: 'Ожидание' };
 
+/* ---------- выбор станции ---------- */
+const DEV_STATE = { online: 'на связи', connecting: 'подключение…', offline: 'не в сети', error: 'ошибка' };
+function renderDevices(st) {
+  const devs = st.devices || [], many = devs.length > 1;
+  $('devBtn').classList.toggle('hidden', !many); $('tbTitle').classList.toggle('hidden', many);
+  $('devName').textContent = $('tbTitle').textContent = st.name || 'EcoFlow';
+  if (!many) return closeDevices();
+  if ($('devMenu').classList.contains('hidden')) return;
+  const key = JSON.stringify([devs, st.sn]);
+  if (renderDevices.key === key) return;
+  renderDevices.key = key;
+  const add = (p, cls, text) => { const el = document.createElement('span'); el.className = cls; el.textContent = text; p.append(el); };
+  $('devMenu').replaceChildren(...devs.map(d => {       // имя задаёт владелец станции, поэтому только textContent
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'dev' + (d.sn === st.sn ? ' on' : ''); b.setAttribute('role', 'option'); b.setAttribute('aria-selected', d.sn === st.sn);
+    add(b, 'dot ' + d.status, ''); add(b, 'nm', d.name); add(b, 'soc', d.soc == null ? '—' : `${Math.round(d.soc)}%`);
+    add(b, 'st', `${d.shared ? 'общий доступ' : 'моя станция'} · ${DEV_STATE[d.status] || ''}`);
+    b.onclick = async () => { closeDevices(); await api.select_device(d.sn); tick(); };
+    return b;
+  }));
+}
+function closeDevices() { $('devMenu').classList.add('hidden'); $('devBtn').setAttribute('aria-expanded', 'false'); }
+$('devBtn').onclick = () => {
+  if (!$('devMenu').classList.contains('hidden')) return closeDevices();
+  $('devMenu').classList.remove('hidden'); $('devBtn').setAttribute('aria-expanded', 'true');
+  renderDevices.key = ''; if (lastState) renderDevices(lastState);
+};
+document.addEventListener('mousedown', e => { if (!e.target.closest('#devMenu, #devBtn')) closeDevices(); });
+
 /* ---------- отрисовка ---------- */
 function render(st) {
   lastState = st;
@@ -672,18 +724,27 @@ function render(st) {
 
   if (!st.configured) { $('welcome').classList.remove('hidden'); $('dash').classList.add('hidden'); return; }
   $('welcome').classList.add('hidden'); $('dash').classList.remove('hidden');
-  $('tbUnit').textContent = st.demo ? 'демо-режим' : (st.sn || '');
-  $('footSn').textContent = st.demo ? 'демо' : `SN ${st.sn || ''}`;
+  renderDevices(st);
+  $('tbUnit').textContent = (st.devices || []).length > 1 ? '' : st.demo ? 'демо-режим' : (st.sn || '');
+  $('footSn').textContent = (st.shared ? 'общий доступ · ' : '') + (st.demo ? 'демо' : `SN ${st.sn || ''}`);
+  if (st.sn !== render.sn) { render.sn = st.sn; live = []; $('pct')._v = null; chartsKey = ''; }      // другая станция — график и счётчик с начала
 
   const v = st.view, banner = $('banner');
   if (st.status === 'error') { banner.textContent = `Не удалось подключиться: ${st.error || 'неизвестная ошибка'}`; banner.classList.remove('hidden'); }
-  else if (st.status === 'offline') { banner.textContent = 'Станция не присылает данные. Проверьте, что DELTA 2 включена и подключена к Wi-Fi. Показаны последние полученные значения.'; banner.classList.remove('hidden'); }
+  else if (st.status === 'offline') { banner.textContent = `${st.name || 'Станция'} не присылает данные. Проверьте, что она включена и подключена к Wi-Fi. Показаны последние полученные значения.`; banner.classList.remove('hidden'); }
   else banner.classList.add('hidden');
 
   const fresh = st.status === 'online';
   $('updated').textContent = !v ? (st.status === 'connecting' ? 'Подключение к облаку EcoFlow…' : 'Нет данных')
     : st.status === 'connecting' ? `Подключение… данные от ${ago(st.age).replace(' назад', '')} назад` : `Обновлено ${ago(st.age)}`;
-  if (!v) { $('pct').textContent = '—'; $('eta').textContent = st.status === 'connecting' ? 'Подключение…' : '—'; $('etaSub').textContent = ''; return; }
+  $('dash').classList.toggle('no-view', !v);
+  if (!v) {
+    const wait = st.status === 'connecting', err = st.status === 'error';
+    $('ndTitle').textContent = wait ? 'Подключение…' : err ? 'Не удалось подключиться' : `${st.name || 'Станция'} не в сети`;
+    $('ndText').textContent = wait ? 'Запрашиваем данные станции в облаке EcoFlow.' : err ? (st.error || 'Неизвестная ошибка')
+      : 'Облако EcoFlow не получает от неё данные. Показатели появятся здесь, как только станция включится и подключится к интернету.';
+    return;
+  }
 
   const soc = v.soc;
   countTo($('pct'), soc);
@@ -705,7 +766,7 @@ function render(st) {
   else if (v.mode === 'discharging') { eta = t || 'От батареи'; sub = t ? `работы от батареи${lim.min_soc ? ` (до ${lim.min_soc}%)` : ''}` : ''; }
   else if (v.mode === 'full') { eta = 'Батарея полная'; sub = v.w_out ? 'питание идёт от сети' : ''; }
   $('eta').textContent = eta; $('etaSub').textContent = sub;
-  $('energy').innerHTML = v.energy_wh != null ? `<b>${nf(v.energy_wh)}</b> из 1 024 Вт·ч` : '';
+  $('energy').innerHTML = v.energy_wh != null ? `<b>${nf(v.energy_wh)}</b> из ${nf(v.capacity_wh)} Вт·ч` : '';
 
   const gv = gridV(v);
   const vinHtml = gv ? unit(gv, 'В') : 'нет сети';
@@ -882,15 +943,16 @@ function renderFlow(v, fresh) {
   $('batFill').setAttribute('d', `M5.4 12.6h5.2V${(12.6 - h).toFixed(2)}H5.4z`);
 }
 
+const note = (...p) => p.filter(([x]) => x != null).map(([x, u, d]) => `${nf(x, d)} ${u}`).join(' · ');
 function renderRows(v) {
   const ac = v.ac_out || {}, gv = gridV(v);
   $('acState').textContent = [ac.on === 0 ? 'AC выкл.' : ac.on ? 'AC вкл.' : '', ac.xboost ? 'X-Boost' : ''].filter(Boolean).join(' · ');
   const vals = [
     { id: 'r_acin', n: 'AC вход', w: v.ac_in.w, c: 'var(--done)', off: !gv,
-      note: gv ? `<b>${nf(gv)} В</b> · ${nf(v.ac_in.w ? v.ac_in.a : 0, 1)} А · ${nf(v.ac_in.hz)} Гц` : 'сеть не подключена' },
-    { id: 'r_solar', n: 'Солнце', w: v.solar.w, c: 'var(--warn)', note: v.solar.w ? `${nf(v.solar.v, 1)} В · ${nf(v.solar.a, 1)} А` : '' },
+      note: gv ? ['<b>' + nf(gv) + ' В</b>', note([v.ac_in.w ? v.ac_in.a : 0, 'А', 1], [v.ac_in.hz, 'Гц'])].filter(Boolean).join(' · ') : 'сеть не подключена' },
+    { id: 'r_solar', n: 'Солнце', w: v.solar.w, c: 'var(--warn)', note: v.solar.w ? note([v.solar.v, 'В', 1], [v.solar.a, 'А', 1]) : '' },
     'sep',
-    { id: 'r_acout', n: 'AC выход', w: ac.w, c: 'var(--out)', off: ac.on === 0, note: ac.v > 20 ? `${nf(ac.v)} В · ${nf(ac.a, 1)} А · ${nf(ac.hz)} Гц` : '' },
+    { id: 'r_acout', n: 'AC выход', w: ac.w, c: 'var(--out)', off: ac.on === 0, note: ac.v > 20 ? note([ac.v, 'В'], [ac.a, 'А', 1], [ac.hz, 'Гц']) : '' },
     { id: 'r_usba', n: 'USB-A', w: v.usb_a, c: 'var(--recv)' },
     { id: 'r_usbc', n: 'USB-C', w: v.usb_c, c: 'var(--recv)' },
     { id: 'r_car', n: '12 В авто', w: v.car.w, c: 'var(--p75)', off: v.car.on === 0 && !v.car.w },
@@ -949,7 +1011,7 @@ $('form').addEventListener('submit', async e => {
 });
 $('fCancel').onclick = closeSettings;
 $('modalBg').addEventListener('mousedown', e => { if (e.target === $('modalBg')) closeSettings(); });
-document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSettings(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeSettings(); closeDevices(); } });
 
 /* ---------- кнопки окна ---------- */
 async function toggleCompact() {
@@ -971,6 +1033,7 @@ document.addEventListener('contextmenu', e => e.preventDefault());
 async function tick() {
   try {
     const st = await api.get_state();
+    if (st.configured && st.sn !== tick.sn) { tick.sn = st.sn; hist = []; histRev = null; }
     if (st.hist_rev !== histRev) { histRev = st.hist_rev; hist = await api.get_history(); }
     render(st);
   } catch (e) { console.error(e); }
@@ -1002,11 +1065,23 @@ function mockApi() {
     hist.push({ t, in: win, out: load, soc, vin: grid ? 228 + Math.random() * 4 : 0, sun, ac: load * .85, usb: load * .12, car: load * .03, tb: 26 + win / 200, ti: 38 + load / 25 + win / 100 });
   }
   let mcfg = { email: 'demo@example.com', password: '••••••••', sn: 'R331DEMO0000001', api_host: 'api.ecoflow.com', theme: new URLSearchParams(location.search).get('theme') || 'dark', show: {}, collapsed: {}, range: 6, order: [], notify: { grid: true, sound: true }, strip: { enabled: true, items: ['soc', 'in', 'out', 'vin'], labels: true, locked: false }, close_to_tray: true, start_hidden: false, autostart: false, compact: location.search.includes('compact') };
+  let sel = 'R331DEMO0000001';
+  const offline = location.search.includes('offline');
+  const devices = [{ sn: 'R331DEMO0000001', name: 'DELTA 2', shared: false, soc: 64, status: 'online' },
+    { sn: 'D3M1DEMO0000002', name: 'DELTA 3 Max Plus', shared: true, soc: offline ? null : 81, status: offline ? 'offline' : 'online' }];
+  const hist2 = hist.map(p => ({ ...p, in: p.sun, out: p.out * 2, ac: p.ac * 2, soc: 60 + p.soc * .25, vin: 0, hz: 0 }));
+  const view2 = { soc: 81, mode: 'discharging', minutes: 305, energy_wh: 1659, capacity_wh: 2048, w_in: 96, w_out: 342,
+    ac_in: { w: 0, v: 0, a: null, hz: 0 }, ac_out: { w: 308, v: 230, a: 1.3, hz: 50, on: 1, xboost: null }, solar: { w: 96, v: null, a: null },
+    usb_a: 12, usb_c: 22, car: { w: 0, on: 0 }, battery: { v: 52.6, a: -4.7, temp: 26, cell_min_v: 3.288, cell_max_v: 3.291, cycles: null, soh: 100, remain_mah: 32400, full_mah: 40000 },
+    temps: { inv: 37, mppt: null, bat: 26 }, limits: { max_soc: 100, min_soc: 10, ac_chg_w: null } };
   return {
     get_config: async () => mcfg,
-    get_history: async () => hist,
-    get_state: async () => ({ configured: true, status: 'online', age: 2, sn: 'R331DEMO0000001', hist_rev: 1, view: {
-      soc: 64, mode: 'charging', minutes: 152, energy_wh: 655, w_in: 424, w_out: 168,
+    get_history: async () => sel === devices[0].sn ? hist : offline ? [] : hist2,
+    select_device: async sn => { sel = sn; return true; },
+    get_state: async () => sel === devices[1].sn
+      ? { configured: true, ...devices[1], age: offline ? null : 2, devices, hist_rev: sel, view: offline ? null : view2 }
+      : ({ configured: true, status: 'online', age: 2, sn: 'R331DEMO0000001', name: 'DELTA 2', shared: false, devices, hist_rev: sel, view: {
+      soc: 64, mode: 'charging', minutes: 152, energy_wh: 655, capacity_wh: 1024, w_in: 424, w_out: 168,
       ac_in: { w: 296, v: 228.4, a: 1.3, hz: 50 }, ac_out: { w: 134, v: 229.9, a: .6, hz: 50, on: 1, xboost: 1 },
       solar: { w: 124, v: 38.4, a: 3.2 }, usb_a: 17, usb_c: 20, car: { w: 0, on: 0 },
       battery: { v: 52.9, a: 4.8, temp: 29, cell_min_v: 3.301, cell_max_v: 3.307, cycles: 41, soh: 100, remain_mah: 12800, full_mah: 20000 },
