@@ -48,7 +48,7 @@ DEFAULT_CONFIG = {
     "start_hidden": False,     # запускаться сразу в трей
     # полоска на панели задач; offset — отступ её правого края от правого края панели (логические px), None — у часов
     "strip": {"enabled": True, "items": ["soc", "in", "out", "vin"], "labels": True, "offset": None, "monitor": None,
-              "locked": False, "devices": []},       # devices — SN станций на полоске; пусто — основная
+              "locked": False, "anim": True, "devices": []},       # devices — SN станций на полоске; пусто — основная
 }
 
 
@@ -603,7 +603,7 @@ class Api:
                 self._cfg[k] = bool(prefs[k])
         if isinstance(prefs.get("strip"), dict):
             st = self._cfg["strip"]
-            for k in ("enabled", "labels", "locked"):
+            for k in ("enabled", "labels", "locked", "anim"):
                 if k in prefs["strip"]:
                     st[k] = bool(prefs["strip"][k])
             if isinstance(prefs["strip"].get("items"), list):
@@ -713,45 +713,55 @@ def full_size():
     return w, max(MIN_SIZE[1], h)
 
 
-def _n(v, d=0):
-    if v is None:
-        return "—"
-    return f"{v:,.{d}f}".replace(",", " ").replace(".", ",")
+STRIP_COLS = {"soc": ("Заряд", "done"), "in": ("Вход", "done"), "out": ("Выход", "accent"), "vin": ("Сеть", "recv"),
+              "hz": ("Частота", "recv"), "sun": ("Солнце", "warn"), "eta": ("Время", "accent"), "temp": ("Темп.", "p75"),
+              "vout": ("AC вых.", "accent"), "amp": ("Ток", "recv")}
 
 
-def strip_chips(view, items, labels, pal):
-    """Плашки для полоски на панели задач: (цвет точки, подпись, значение, единица)."""
-    c = lambda k, fb="#888888": pal.get(k) or fb
-    faint = "#7d8494" if pal.get("dark", True) else "#a0a6b4"
+def strip_cells(view, pal):
+    """Показатели одной станции для полоски: id -> ячейка (см. strip_render.py). view=None — данных нет."""
+    none = {"txt": "—", "dim": True}
     if not view:
-        return [(c("warn", "#d9a83c"), "EcoFlow" if labels else "", "подключение…", "")]
+        return dict.fromkeys(STRIP_COLS, none)
     v = view
-    soc = v["soc"]
-    soc_c = faint if soc is None else c("late") if soc < 15 else c("warn") if soc < 35 else c("done")
-    gv = v["ac_in"]["v"] or 0
-    hz = v["ac_in"]["hz"] or 0
-    vo = v["ac_out"]["v"] or 0
-    mins = v["minutes"]
-    eta = "полная" if v["mode"] == "full" else "—" if mins is None else (
+
+    def cell(x, u, d=0, **fx):
+        return none if x is None else {"v": x, "d": d, "u": u, **fx}
+
+    def power(w):
+        return cell(w, "Вт", **({"fx": "flow", "p": w} if w and w > 2 else {}))
+
+    soc, mode, mins = v["soc"], v["mode"], v["minutes"]
+    gv, hz, vo = v["ac_in"]["v"] or 0, v["ac_in"]["hz"] or 0, v["ac_out"]["v"] or 0
+    eta = "полная" if mode == "full" else "—" if mins is None else (
         f"{int(mins // 60)}ч {int(mins % 60):02d}м" if mins >= 60 else f"{int(mins)} мин")
-    table = {
-        "soc": ("Заряд", soc_c, _n(soc), "%"),
-        "in": ("Вход", c("done"), _n(v["w_in"]), "Вт"),
-        "out": ("Выход", c("accent"), _n(v["w_out"]), "Вт"),
-        "vin": ("Сеть", c("recv") if gv > 20 else faint, _n(gv) if gv > 20 else "нет", "В" if gv > 20 else ""),
-        "hz": ("Частота", c("recv") if gv > 20 and hz else faint, _n(hz) if gv > 20 and hz else "—", "Гц" if gv > 20 and hz else ""),
-        "sun": ("Солнце", c("warn"), _n(v["solar"]["w"] or 0), "Вт"),
-        "eta": ("Время", c("done") if v["mode"] == "charging" else c("accent"), eta, ""),
-        "temp": ("Темп.", c("p75"), _n(v["battery"]["temp"]), "°C"),
-        "vout": ("AC вых.", c("accent") if vo > 20 else faint, _n(vo) if vo > 20 else "выкл.", "В" if vo > 20 else ""),
-        "amp": ("Ток", c("recv"), _n(v["battery"]["a"], 1), "А"),
+    soc_c = pal["done"] if soc is None or soc >= 35 else pal["warn"] if soc >= 15 else pal["late"]
+    return {
+        "soc": cell(soc, "%", fx="fill", color=soc_c, dir={"charging": 1, "discharging": -1}.get(mode, 0)),
+        "in": power(v["w_in"]), "out": power(v["w_out"]), "sun": power(v["solar"]["w"] or 0),
+        "vin": {**cell(gv, "В", fx="wave", p=2), "grid": True} if gv > 20 else {"txt": "нет", "dim": True, "grid": False},
+        "hz": cell(hz, "Гц", fx="wave", p=4) if gv > 20 and hz else none,
+        "eta": {"txt": eta, "dim": eta == "—"},
+        "temp": cell(v["battery"]["temp"], "°C"),
+        "vout": cell(vo, "В", fx="wave", p=2) if vo > 20 else {"txt": "выкл.", "dim": True},
+        "amp": cell(v["battery"]["a"], "А", 1),
     }
-    out = []
-    for i in items:
-        if i in table:
-            lbl, col, val, unit = table[i]
-            out.append((col, lbl if labels else "", val, unit))
-    return out or [(None, "", "Выберите показатели в настройках", "")]
+
+
+def strip_model(stations, named, strip_cfg, pal):
+    """stations: [{"sn", "name", "online", "view"}] -> модель полоски."""
+    rows = [strip_cells(st["view"], pal) for st in stations]
+    cols = [{"id": i, "label": STRIP_COLS[i][0], "color": pal[STRIP_COLS[i][1]], "rows": [row[i] for row in rows]}
+            for i in strip_cfg["items"] if i in STRIP_COLS]
+    text = None
+    if not cols:
+        text = "Выберите показатели в настройках"
+    elif not named and not stations[0]["view"]:
+        text = "EcoFlow: подключение…"
+    if text:
+        cols = [{"id": "", "label": "", "color": None, "rows": [{"txt": text, "dim": True} for _ in stations]}]
+    return {"stations": [{k: st[k] for k in ("sn", "name", "online")} for st in stations], "named": named,
+            "labels": bool(strip_cfg["labels"]), "anim": bool(strip_cfg.get("anim", True)), "cols": cols}
 
 
 def short_name(name):
@@ -787,8 +797,8 @@ class Desktop:
         self._grid_pending = None
         from strip_native import TaskbarStrip
         self.strip = TaskbarStrip(
-            get_chips=self._chips,
-            on_click=lambda group: threading.Thread(target=self._open_station, args=(group,), daemon=True).start(),
+            get_model=self._strip_model,
+            on_click=lambda row: threading.Thread(target=self._open_station, args=(row,), daemon=True).start(),
             on_moved=self._moved,
             place=lambda: (self.cfg["strip"].get("offset"), self.cfg["strip"].get("monitor")),
             enabled=lambda: bool(self.cfg["strip"]["enabled"]),
@@ -812,39 +822,34 @@ class Desktop:
         self.palette["dark"] = bool(pal.get("dark", True))
         self.strip.refresh()
 
-    def _chips(self):
+    def _strip_model(self):
         c, st, pal = self.api._client, self.cfg["strip"], self.palette
         snaps = [c.snapshot(sn) for sn in self._strip_stations()] if c else []
         if not snaps:
-            return [strip_chips(None, st["items"], st["labels"], pal)], pal
-        if len(snaps) == 1 and snaps[0]["sn"] == c.sn:         # только основная — имя не нужно
-            return [strip_chips(snap_view(snaps[0]), st["items"], st["labels"], pal)], pal
-        names = [short_name(s["name"]) for s in snaps]
-        groups = []
+            return strip_model([{"sn": "", "name": "", "online": False, "view": None}], False, st, pal), pal
+        named = len(snaps) > 1 or snaps[0]["sn"] != c.sn       # только основная — имя не нужно
+        names = [short_name(snap["name"]) for snap in snaps]
+        stations = []
         for snap, name in zip(snaps, names):
             if names.count(name) > 1:                          # две одинаковые модели — различаем по номеру
                 name += " " + snap["sn"][-4:]
-            faint = "#7d8494" if pal.get("dark", True) else "#a0a6b4"
-            online = snap["status"] == "online"
-            head = (pal["done"] if online else faint, "", name, "")
-            if snap["status"] == "offline":
-                groups.append([head, (None, "не в сети", "", "")])
-            else:
-                groups.append([head] + strip_chips(snap_view(snap), st["items"], st["labels"], pal))
-        return groups, pal
+            stale = named and snap["status"] == "offline"      # не в сети — прочерки вместо старых значений
+            stations.append({"sn": snap["sn"], "name": name, "online": snap["status"] == "online",
+                             "view": None if stale else snap_view(snap)})
+        return strip_model(stations, named, st, pal), pal
 
     def _strip_stations(self):
         """SN станций на полоске в порядке списка; если ничего не выбрано — основная."""
         c = self.api._client
         want = self.cfg["strip"].get("devices") or []
-        return [d.sn for d in c.device_list() if d.sn in want] or [c.sn]
+        return [d.sn for d in c.device_list() if d.sn in want][:3] or [c.sn]
 
-    def _open_station(self, group):
-        """Щелчок по полоске открывает окно на той станции, по плашкам которой щёлкнули."""
+    def _open_station(self, row):
+        """Щелчок по полоске открывает окно на той станции, по строке которой щёлкнули."""
         if self.api._client:
             stations = self._strip_stations()
             if len(stations) > 1 or stations[0] != self.api._client.sn:
-                self.api.select_device(stations[min(group, len(stations) - 1)])
+                self.api.select_device(stations[min(row, len(stations) - 1)])
         self.api.show_main()
 
     def _moved(self, offset, monitor):

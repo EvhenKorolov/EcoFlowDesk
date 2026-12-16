@@ -1,18 +1,21 @@
 """Полоска показателей поверх панели задач.
 
-Нативное layered-окно Win32 с попиксельной прозрачностью: плашки рисуются в PIL и
-выводятся через UpdateLayeredWindow. (WebView2 так не умеет: его фон всегда
+Нативное layered-окно Win32 с попиксельной прозрачностью: ячейки рисует strip_render.py,
+окно выводит их через UpdateLayeredWindow. (WebView2 так не умеет: его фон всегда
 непрозрачный.) Пустые места между плашками сквозные — и для глаза, и для мыши.
 Окно живёт в своём потоке со своим циклом сообщений.
 """
 
 import ctypes
+import logging
 import threading
+import time
 from ctypes import wintypes
 
-from PIL import Image, ImageChops, ImageDraw, ImageFont
+from PIL import Image, ImageChops
 
 import desktop
+from strip_render import StripPainter
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)     # свои экземпляры — см. desktop.py
 gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
@@ -29,6 +32,8 @@ WM_MOUSEACTIVATE, WM_MOUSELEAVE, WM_DPICHANGED = 0x21, 0x2A3, 0x2E0
 MA_NOACTIVATE, ULW_ALPHA, AC_SRC_ALPHA = 3, 2, 1
 SW_HIDE, SW_SHOWNOACTIVATE = 0, 4
 TME_LEAVE = 2
+FRAME_MS = 40              # 25 кадров в секунду, пока есть что анимировать
+FADE = .45                 # секунд на появление
 
 
 class WNDCLASSEXW(ctypes.Structure):
@@ -66,6 +71,7 @@ user32.SendMessageW.restype = LRESULT
 user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
 user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
 user32.SetTimer.argtypes = [wintypes.HWND, ctypes.c_size_t, wintypes.UINT, ctypes.c_void_p]
+user32.KillTimer.argtypes = [wintypes.HWND, ctypes.c_size_t]
 user32.SetCapture.argtypes = [wintypes.HWND]
 user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT]
 user32.GetDC.argtypes = [wintypes.HWND]
@@ -89,88 +95,8 @@ gdi32.DeleteDC.argtypes = [wintypes.HDC]
 kernel32.GetModuleHandleW.restype = wintypes.HMODULE
 
 
-def _hex(c):
-    c = c.lstrip("#")
-    return tuple(int(c[i:i + 2], 16) for i in (0, 2, 4))
-
-
-def _mix(a, b, t):
-    return tuple(round(x + (y - x) * t) for x, y in zip(a, b))
-
-
-_fonts = {}
-
-
-def _font(bold, px):
-    key = (bold, px)
-    if key not in _fonts:
-        names = ("segoeuisb.ttf", "segoeuib.ttf", "arialbd.ttf") if bold else ("segoeui.ttf", "arial.ttf")
-        for n in names:
-            try:
-                _fonts[key] = ImageFont.truetype(n, px)
-                break
-            except OSError:
-                continue
-        else:
-            _fonts[key] = ImageFont.load_default()
-    return _fonts[key]
-
-
-def render(groups, pal, scale, hover=False):
-    """groups: по списку плашек на станцию; плашка — (цвет точки '#rrggbb' | None, подпись | '', значение, единица).
-
-    -> (RGBA-картинка, [x, с которого начинается каждая группа])
-    """
-    dark = pal.get("dark", True)
-    s = scale
-    chip_bg = (44, 45, 50) if dark else (250, 250, 252)
-    if hover:
-        chip_bg = _mix(chip_bg, (255, 255, 255) if dark else (0, 0, 0), .07)
-    text = _hex(pal.get("text", "#e6e9f2"))
-    muted = _mix(chip_bg, text, .66)
-    edge = _mix(chip_bg, (255, 255, 255) if dark else (0, 0, 0), .09)
-    f_lbl, f_val, f_unit = _font(False, round(12.5 * s)), _font(True, round(13.5 * s)), _font(False, round(11 * s))
-    H, R, PAD, GAP, DOT, SP = round(30 * s), round(8 * s), round(3 * s), round(5 * s), round(8 * s), round(6 * s)
-    GROUP_GAP = round(16 * s)
-
-    def tw(f, t):
-        return f.getlength(t) if t else 0
-
-    def width(chip):
-        dot, lbl, val, unit = chip
-        w = round(9 * s) + (DOT + SP if dot else 0) + (tw(f_lbl, lbl) + SP if lbl else 0) + tw(f_val, val)
-        w += (round(3 * s) + tw(f_unit, unit)) if unit else 0
-        return int(round(w + 11 * s))
-
-    placed, starts, x = [], [], PAD
-    for chips in groups:
-        starts.append(x)
-        for chip in chips:
-            placed.append((x, width(chip), chip))
-            x += placed[-1][1] + GAP
-        x += GROUP_GAP - GAP
-    W = (placed[-1][0] + placed[-1][1] if placed else 0) + PAD
-    img = Image.new("RGBA", (max(W, 1), H + PAD * 2), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    cy = PAD + H / 2
-    for x, w, (dot, lbl, val, unit) in placed:
-        d.rounded_rectangle((x, PAD, x + w - 1, PAD + H - 1), radius=R, fill=chip_bg + (255,), outline=edge + (255,), width=max(1, round(s)))
-        cx = x + round(9 * s)
-        if dot:
-            d.ellipse((cx, cy - DOT / 2, cx + DOT, cy + DOT / 2), fill=_hex(dot) + (255,))
-            cx += DOT + SP
-        if lbl:
-            d.text((cx, cy), lbl, font=f_lbl, fill=muted + (255,), anchor="lm")
-            cx += tw(f_lbl, lbl) + SP
-        d.text((cx, cy), val, font=f_val, fill=text + (255,), anchor="lm")
-        cx += tw(f_val, val)
-        if unit:
-            d.text((cx + round(3 * s), cy + round(1 * s)), unit, font=f_unit, fill=muted + (255,), anchor="lm")
-    return img, starts
-
-
 class TaskbarStrip(threading.Thread):
-    """get_chips() -> (группы плашек, palette); on_click(номер группы); on_moved(offset, monitor); place() -> (offset | None, monitor | None);
+    """get_model() -> (модель для strip_render, palette); on_click(номер станции); on_moved(offset, monitor); place() -> (offset | None, monitor | None);
     locked() -> bool.
 
     Положение — монитор (имя вида DISPLAY2) и отступ правого края полоски от правого края панели
@@ -179,27 +105,28 @@ class TaskbarStrip(threading.Thread):
     Если монитора больше нет, полоска переходит на главную панель задач.
     """
 
-    def __init__(self, get_chips, on_click, on_moved, place, enabled, locked=lambda: False):
+    def __init__(self, get_model, on_click, on_moved, place, enabled, locked=lambda: False):
         super().__init__(daemon=True)
-        self.get_chips, self.on_click, self.on_moved, self.place, self.enabled = get_chips, on_click, on_moved, place, enabled
+        self.get_model, self.on_click, self.on_moved, self.place, self.enabled = get_model, on_click, on_moved, place, enabled
         self.locked = locked
         self._drag = None          # смещение курсора от левого края полоски во время перетаскивания
         self._bar = None           # панель задач, на которой стоит полоска
         self._last_w = 0
         self.hwnd = None
         self._proc = WNDPROC(self._wndproc)    # держим ссылку, иначе сборщик мусора уронит окно
-        self._last = None
         self._size = (0, 0)
-        self._starts = []          # x начала плашек каждой станции
+        self._painter = StripPainter()
+        self._animating = False    # идёт ли таймер кадров
+        self._fade_from = 0.0
         self._pos = None
         self._shown = False
         self._press = None
         self._hover = False
-        self._dirty = True
 
     # --- из других потоков ---
     def refresh(self, reset_pos=False):
-        self._dirty = True
+        if self.hwnd:
+            user32.PostMessageW(self.hwnd, WM_TIMER, 1, 0)
 
     def stop(self):
         if self.hwnd:
@@ -239,28 +166,50 @@ class TaskbarStrip(threading.Thread):
                 if self._shown:
                     user32.ShowWindow(self.hwnd, SW_HIDE)
                     self._shown = False
+                    self._set_animating(False)
                 return
-            chips, pal = self.get_chips()
-            key = (tuple(map(tuple, chips)), tuple(sorted(pal.items())), self._scale(), self._hover)
-            if key != self._last or self._dirty or not self._shown:
-                self._last, self._dirty = key, False
-                self._paint(chips, pal)
-            elif self._drag is None:
-                pos = self._place_for(*self._size)          # панель задач сдвинулась или сменилось разрешение
-                if pos and pos != self._pos:
-                    self._move(pos)
+            model, pal = self.get_model()
+            self._painter.update(model, pal, self._scale(), self._height(), self._hover)
+            if not self._shown:
+                self._fade_from = time.monotonic()
+            self._paint()
+            self._set_animating(self._painter.animated)
             desktop.keep_on_top(self.hwnd)   # панель задач тоже «поверх всех» — возвращаемся наверх
         except Exception:
-            import logging
             logging.exception("strip tick")
 
-    def _paint(self, chips, pal):
-        img, self._starts = render(chips, pal, self._scale(), self._hover)
+    def _height(self):
+        """Высота ячеек в логических пикселях — чтобы помещались в панель задач."""
+        bar = self._bar or self._bar_for(self.place()[1])
+        room = (bar.rect.bottom - bar.rect.top) / bar.scale - 6 if bar else 42
+        return max(28, min(42, room))
+
+    def _set_animating(self, on):
+        if on != self._animating:
+            self._animating = on
+            if on:
+                user32.SetTimer(self.hwnd, 2, FRAME_MS, None)
+            else:
+                user32.KillTimer(self.hwnd, 2)
+
+    def _frame(self):
+        """Кадр анимации: данные и место прежние."""
+        if not (self._shown and self._animating):
+            return
+        try:
+            self._paint(keep_pos=True)
+        except Exception:
+            logging.exception("strip frame")
+            self._set_animating(False)
+
+    def _paint(self, keep_pos=False):
+        img = self._painter.frame()
+        fade = min(1, (time.monotonic() - self._fade_from) / FADE) if self._painter.model["anim"] else 1
         w, h = img.size
         self._size = (w, h)
         if self._drag is not None and self._pos:
             self._pos = (self._pos[0] + (self._last_w or w) - w, self._pos[1])
-        else:
+        elif not keep_pos or self._pos is None:
             self._pos = self._place_for(w, h) or self._pos or (100, 100)
         self._last_w = w
         # premultiplied BGRA для UpdateLayeredWindow
@@ -274,7 +223,7 @@ class TaskbarStrip(threading.Thread):
         bmp = gdi32.CreateDIBSection(mem, ctypes.byref(bmi), 0, ctypes.byref(bits), None, 0)
         ctypes.memmove(bits, data, len(data))
         old = gdi32.SelectObject(mem, bmp)
-        blend = BLENDFUNCTION(0, 0, 255, AC_SRC_ALPHA)
+        blend = BLENDFUNCTION(0, 0, round(255 * (1 - (1 - fade) ** 2)), AC_SRC_ALPHA)
         user32.UpdateLayeredWindow(self.hwnd, screen, ctypes.byref(wintypes.POINT(*map(int, self._pos))),
                                    ctypes.byref(wintypes.SIZE(w, h)), mem, ctypes.byref(wintypes.POINT(0, 0)), 0,
                                    ctypes.byref(blend), ULW_ALPHA)
@@ -310,9 +259,10 @@ class TaskbarStrip(threading.Thread):
             return desktop.default_strip_pos(w, h) if bar.primary else self._center(bar, bar.rect.right - w - 8, w, h)
         return self._center(bar, bar.rect.right - round(off * bar.scale) - w, w, h)
 
-    def _group_at(self, lp):
-        x = ctypes.c_short(lp & 0xFFFF).value
-        return max(0, sum(x >= start for start in self._starts) - 1)
+    def _station_at(self, lp):
+        """Строка ячейки под курсором = номер станции."""
+        n, y = self._painter.rows, ctypes.c_short(lp >> 16 & 0xFFFF).value
+        return max(0, min(n - 1, int(y * n / max(1, self._size[1]))))
 
     def _move(self, pos):
         self._pos = pos
@@ -320,7 +270,7 @@ class TaskbarStrip(threading.Thread):
 
     def _wndproc(self, hwnd, msg, wp, lp):
         if msg == WM_TIMER:
-            self._tick()
+            self._frame() if wp == 2 else self._tick()
             return 0
         if msg == WM_MOUSEACTIVATE:
             return MA_NOACTIVATE
@@ -361,10 +311,10 @@ class TaskbarStrip(threading.Thread):
                     self.on_moved(round((bar.rect.right - (self._pos[0] + self._size[0])) / bar.scale, 1), bar.device)
             elif self._press:
                 self._press = None
-                self.on_click(self._group_at(lp))
+                self.on_click(self._station_at(lp))
             return 0
         if msg == WM_RBUTTONUP:
-            self.on_click(self._group_at(lp))
+            self.on_click(self._station_at(lp))
             return 0
         if msg == WM_CLOSE:
             user32.DestroyWindow(hwnd)

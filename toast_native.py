@@ -18,7 +18,8 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 from strip_native import (AC_SRC_ALPHA, BITMAPINFOHEADER, BLENDFUNCTION, MA_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE,
                           TME_LEAVE, TRACKMOUSEEVENT, ULW_ALPHA, WM_CLOSE, WM_DESTROY, WM_LBUTTONUP, WM_MOUSEACTIVATE,
                           WM_MOUSELEAVE, WM_MOUSEMOVE, WM_TIMER, WNDCLASSEXW, WNDPROC, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-                          WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, _font, _hex, _mix, gdi32, kernel32, user32)
+                          WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, gdi32, kernel32, user32)
+from strip_render import _font, _hex, _mix
 
 WM_APP_SHOW = 0x8000 + 7
 SPI_GETWORKAREA = 0x30
