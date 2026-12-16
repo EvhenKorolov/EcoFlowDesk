@@ -283,6 +283,11 @@ class StripPainter:
         self._bg = img
 
     # ---------------------------------------------------------------- текст
+    def _row_y(self, i):
+        """Середина строки; последняя чуть выше, чтобы цифры не касались линии у нижнего края."""
+        lift = round(2 * self.s) if self.rows > 1 and i == self.rows - 1 else 0
+        return self.M + self.H * (i + .5) / self.rows - lift
+
     def _draw_text(self, now):
         n, H, s = self.rows, self.H, self.s
         strings = []
@@ -307,7 +312,7 @@ class StripPainter:
             label_above = n == 1 and self.model["labels"] and c["col"] and c["col"]["id"]
             for i in range(n):
                 txt, on, unit = next(it)
-                ink, cy = full if on else dim, self.M + H * (i + .5) / n
+                ink, cy = full if on else dim, self._row_y(i)
                 if c["col"] is None:
                     d.text((c["x"] + round(23 * s), cy), txt, font=self.f_name, fill=ink, anchor="lm")
                     continue
@@ -353,7 +358,7 @@ class StripPainter:
             fx = None
             for i, st in enumerate(self.model["stations"][:self.rows]):
                 if c["col"] is None:
-                    self._dot(img, c["x"] + round(14 * self.s), self.M + self.H * (i + .5) / self.rows, st, now)
+                    self._dot(img, c["x"] + round(14 * self.s), self._row_y(i), st, now)
                     continue
                 r = c["col"]["rows"][i]
                 flash = self._flash.get(st["sn"]) if c["col"]["id"] == "vin" else None
@@ -376,6 +381,9 @@ class StripPainter:
         key, kind = (c["col"]["id"], st["sn"]), r.get("fx")
         color = _hex(r.get("color") or c["col"]["color"])
         bright, th = _mix(color, WHITE, .45), max(2, round(2 * s))
+        if n > 1 and kind in ("fill", "flow"):
+            self._row_line(fx, c, i, key, kind, r, color, bright, now, dt)
+            kind = None
         row = Image.new("RGBA", (w, h), (0, 0, 0, 0))
         d = ImageDraw.Draw(row)
         if kind in ("fill", "flow"):
@@ -404,11 +412,48 @@ class StripPainter:
             tile, period = self._sprite(("wave", w, h, color, r["p"]), lambda: self._wave(w, h, color, r["p"]))
             off = round((1 - self._advance(key, .55, dt)) * period) if anim else 0
             row.alpha_composite(tile, (0, 0), (off, 0, off + w, h))
+            if n > 1:                                   # слева синусоида плавно проявляется, без резкого среза
+                row.putalpha(ImageChops.multiply(row.getchannel("A"), self._sprite(("fade", w, h), lambda: self._fade(w, h, left_only=True))))
         if flash:
             t = now - flash[0]
             a = round(150 * (1 - t / FLASH) * (.55 + .45 * math.cos(t * 2 * math.pi * 1.4)))
             row.alpha_composite(Image.new("RGBA", (w, h), _hex(flash[1]) + (max(0, a),)))
         fx.alpha_composite(row, (x0, y0))
+
+    def _fade(self, w, h, left_only=False):
+        """Маска: к краям прозрачнее."""
+        e = round(10 * self.s)
+        a = Image.new("L", (w, 1))
+        a.putdata([round(255 * min(1, (x + 1) / e, 1 if left_only else (w - x) / e)) for x in range(w)])
+        return a.resize((w, h))
+
+    def _row_line(self, fx, c, i, key, kind, r, color, bright, now, dt):
+        """Несколько станций: под цифрами чисто, заряд и мощность показывает тонкая линия под строкой.
+
+        У верхних строк она идёт ровно по разделителю, у последней — вдоль нижнего края ячейки.
+        """
+        s, n, anim = self.s, self.rows, self.model["anim"]
+        x, w, th = c["left"], c["w"] - round(9 * s) - c["left"], max(2, round(1.6 * s))
+        y = round(self.H * (i + 1) / n) - th // 2 if i < n - 1 else self.H - th - max(1, round(s))
+        line = Image.new("RGBA", (w, th), color + (70,))
+        gw = round(34 * s)
+
+        def light():
+            return self._sprite(("light", th, color), lambda: _glow(gw, th, bright, 255, 1.4))
+        if kind == "fill":
+            fw = max(1, round(w * min(1, max(0, self._value(key, now) / 100))))
+            bar = Image.new("RGBA", (fw, th), color + (235,))
+            if anim and r.get("dir"):
+                p = self._advance(key, .42, dt)
+                _stamp(bar, light(), (p if r["dir"] > 0 else 1 - p) * (fw + gw) - gw, 0)
+            line.paste(bar, (0, 0))
+        else:
+            if anim:
+                p = self._advance(key, min(1.3, .25 + r["p"] / 900), dt)
+                for k in (0, .5):
+                    _stamp(line, light(), (p + k) % 1 * (w + gw) - gw, 0)
+            line.putalpha(ImageChops.multiply(line.getchannel("A"), self._sprite(("fade2", w, th), lambda: self._fade(w, th))))
+        fx.alpha_composite(line, (x, y))
 
     def _dot(self, img, x, y, st, now):
         color = _hex(self.pal["done"]) if st["online"] else self.muted
