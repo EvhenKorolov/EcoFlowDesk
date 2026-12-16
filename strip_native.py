@@ -116,8 +116,11 @@ def _font(bold, px):
     return _fonts[key]
 
 
-def render(chips, pal, scale, hover=False):
-    """chips: [(цвет точки '#rrggbb' | None, подпись | '', значение, единица)] -> RGBA-картинка."""
+def render(groups, pal, scale, hover=False):
+    """groups: по списку плашек на станцию; плашка — (цвет точки '#rrggbb' | None, подпись | '', значение, единица).
+
+    -> (RGBA-картинка, [x, с которого начинается каждая группа])
+    """
     dark = pal.get("dark", True)
     s = scale
     chip_bg = (44, 45, 50) if dark else (250, 250, 252)
@@ -128,20 +131,29 @@ def render(chips, pal, scale, hover=False):
     edge = _mix(chip_bg, (255, 255, 255) if dark else (0, 0, 0), .09)
     f_lbl, f_val, f_unit = _font(False, round(12.5 * s)), _font(True, round(13.5 * s)), _font(False, round(11 * s))
     H, R, PAD, GAP, DOT, SP = round(30 * s), round(8 * s), round(3 * s), round(5 * s), round(8 * s), round(6 * s)
+    GROUP_GAP = round(16 * s)
 
     def tw(f, t):
         return f.getlength(t) if t else 0
 
-    widths = []
-    for dot, lbl, val, unit in chips:
+    def width(chip):
+        dot, lbl, val, unit = chip
         w = round(9 * s) + (DOT + SP if dot else 0) + (tw(f_lbl, lbl) + SP if lbl else 0) + tw(f_val, val)
         w += (round(3 * s) + tw(f_unit, unit)) if unit else 0
-        widths.append(int(round(w + 11 * s)))
-    W = PAD * 2 + sum(widths) + GAP * max(0, len(chips) - 1)
+        return int(round(w + 11 * s))
+
+    placed, starts, x = [], [], PAD
+    for chips in groups:
+        starts.append(x)
+        for chip in chips:
+            placed.append((x, width(chip), chip))
+            x += placed[-1][1] + GAP
+        x += GROUP_GAP - GAP
+    W = (placed[-1][0] + placed[-1][1] if placed else 0) + PAD
     img = Image.new("RGBA", (max(W, 1), H + PAD * 2), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-    x, cy = PAD, PAD + H / 2
-    for (dot, lbl, val, unit), w in zip(chips, widths):
+    cy = PAD + H / 2
+    for x, w, (dot, lbl, val, unit) in placed:
         d.rounded_rectangle((x, PAD, x + w - 1, PAD + H - 1), radius=R, fill=chip_bg + (255,), outline=edge + (255,), width=max(1, round(s)))
         cx = x + round(9 * s)
         if dot:
@@ -154,12 +166,11 @@ def render(chips, pal, scale, hover=False):
         cx += tw(f_val, val)
         if unit:
             d.text((cx + round(3 * s), cy + round(1 * s)), unit, font=f_unit, fill=muted + (255,), anchor="lm")
-        x += w + GAP
-    return img
+    return img, starts
 
 
 class TaskbarStrip(threading.Thread):
-    """get_chips() -> (chips, palette); on_click(); on_moved(offset, monitor); place() -> (offset | None, monitor | None);
+    """get_chips() -> (группы плашек, palette); on_click(номер группы); on_moved(offset, monitor); place() -> (offset | None, monitor | None);
     locked() -> bool.
 
     Положение — монитор (имя вида DISPLAY2) и отступ правого края полоски от правого края панели
@@ -179,6 +190,7 @@ class TaskbarStrip(threading.Thread):
         self._proc = WNDPROC(self._wndproc)    # держим ссылку, иначе сборщик мусора уронит окно
         self._last = None
         self._size = (0, 0)
+        self._starts = []          # x начала плашек каждой станции
         self._pos = None
         self._shown = False
         self._press = None
@@ -229,7 +241,7 @@ class TaskbarStrip(threading.Thread):
                     self._shown = False
                 return
             chips, pal = self.get_chips()
-            key = (tuple(chips), tuple(sorted(pal.items())), self._scale(), self._hover)
+            key = (tuple(map(tuple, chips)), tuple(sorted(pal.items())), self._scale(), self._hover)
             if key != self._last or self._dirty or not self._shown:
                 self._last, self._dirty = key, False
                 self._paint(chips, pal)
@@ -243,7 +255,7 @@ class TaskbarStrip(threading.Thread):
             logging.exception("strip tick")
 
     def _paint(self, chips, pal):
-        img = render(chips, pal, self._scale(), self._hover)
+        img, self._starts = render(chips, pal, self._scale(), self._hover)
         w, h = img.size
         self._size = (w, h)
         if self._drag is not None and self._pos:
@@ -298,6 +310,10 @@ class TaskbarStrip(threading.Thread):
             return desktop.default_strip_pos(w, h) if bar.primary else self._center(bar, bar.rect.right - w - 8, w, h)
         return self._center(bar, bar.rect.right - round(off * bar.scale) - w, w, h)
 
+    def _group_at(self, lp):
+        x = ctypes.c_short(lp & 0xFFFF).value
+        return max(0, sum(x >= start for start in self._starts) - 1)
+
     def _move(self, pos):
         self._pos = pos
         user32.SetWindowPos(self.hwnd, None, int(pos[0]), int(pos[1]), 0, 0, 0x1 | 0x4 | 0x10)   # NOSIZE|NOZORDER|NOACTIVATE
@@ -345,10 +361,10 @@ class TaskbarStrip(threading.Thread):
                     self.on_moved(round((bar.rect.right - (self._pos[0] + self._size[0])) / bar.scale, 1), bar.device)
             elif self._press:
                 self._press = None
-                self.on_click()
+                self.on_click(self._group_at(lp))
             return 0
         if msg == WM_RBUTTONUP:
-            self.on_click()
+            self.on_click(self._group_at(lp))
             return 0
         if msg == WM_CLOSE:
             user32.DestroyWindow(hwnd)

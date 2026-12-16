@@ -5,6 +5,7 @@ import logging
 import math
 import os
 import random
+import re
 import sys
 import threading
 import time
@@ -47,7 +48,7 @@ DEFAULT_CONFIG = {
     "start_hidden": False,     # запускаться сразу в трей
     # полоска на панели задач; offset — отступ её правого края от правого края панели (логические px), None — у часов
     "strip": {"enabled": True, "items": ["soc", "in", "out", "vin"], "labels": True, "offset": None, "monitor": None,
-              "locked": False},
+              "locked": False, "devices": []},       # devices — SN станций на полоске; пусто — основная
 }
 
 
@@ -607,6 +608,8 @@ class Api:
                     st[k] = bool(prefs["strip"][k])
             if isinstance(prefs["strip"].get("items"), list):
                 st["items"] = [str(x) for x in prefs["strip"]["items"]]
+            if isinstance(prefs["strip"].get("devices"), list):
+                st["devices"] = [str(x) for x in prefs["strip"]["devices"]]
             if prefs["strip"].get("reset_pos"):
                 st["offset"] = st["monitor"] = None
             if self._desk:
@@ -751,6 +754,12 @@ def strip_chips(view, items, labels, pal):
     return out or [(None, "", "Выберите показатели в настройках", "")]
 
 
+def short_name(name):
+    """Без хвоста серийного номера, который EcoFlow добавляет к названию: «DELTA 2-1723» -> «DELTA 2»."""
+    short = re.sub(r"-\w{4}$", "", name or "") or "EcoFlow"
+    return short if len(short) <= 22 else short[:21] + "…"
+
+
 DEFAULT_PALETTE = {"dark": True, "text": "#e6e9f2", "accent": "#5b8def", "done": "#3fb98a", "late": "#e0697a",
                    "warn": "#d9a83c", "recv": "#9a8ce0", "p75": "#e2873a"}
 
@@ -779,7 +788,7 @@ class Desktop:
         from strip_native import TaskbarStrip
         self.strip = TaskbarStrip(
             get_chips=self._chips,
-            on_click=lambda: threading.Thread(target=api.show_main, daemon=True).start(),
+            on_click=lambda group: threading.Thread(target=self._open_station, args=(group,), daemon=True).start(),
             on_moved=self._moved,
             place=lambda: (self.cfg["strip"].get("offset"), self.cfg["strip"].get("monitor")),
             enabled=lambda: bool(self.cfg["strip"]["enabled"]),
@@ -804,11 +813,39 @@ class Desktop:
         self.strip.refresh()
 
     def _chips(self):
+        c, st, pal = self.api._client, self.cfg["strip"], self.palette
+        snaps = [c.snapshot(sn) for sn in self._strip_stations()] if c else []
+        if not snaps:
+            return [strip_chips(None, st["items"], st["labels"], pal)], pal
+        if len(snaps) == 1 and snaps[0]["sn"] == c.sn:         # только основная — имя не нужно
+            return [strip_chips(snap_view(snaps[0]), st["items"], st["labels"], pal)], pal
+        names = [short_name(s["name"]) for s in snaps]
+        groups = []
+        for snap, name in zip(snaps, names):
+            if names.count(name) > 1:                          # две одинаковые модели — различаем по номеру
+                name += " " + snap["sn"][-4:]
+            faint = "#7d8494" if pal.get("dark", True) else "#a0a6b4"
+            online = snap["status"] == "online"
+            head = (pal["done"] if online else faint, "", name, "")
+            if snap["status"] == "offline":
+                groups.append([head, (None, "не в сети", "", "")])
+            else:
+                groups.append([head] + strip_chips(snap_view(snap), st["items"], st["labels"], pal))
+        return groups, pal
+
+    def _strip_stations(self):
+        """SN станций на полоске в порядке списка; если ничего не выбрано — основная."""
         c = self.api._client
-        snap = c.snapshot() if c else None
-        view = snap_view(snap) if snap else None
-        st = self.cfg["strip"]
-        return strip_chips(view, st["items"], st["labels"], self.palette), self.palette
+        want = self.cfg["strip"].get("devices") or []
+        return [d.sn for d in c.device_list() if d.sn in want] or [c.sn]
+
+    def _open_station(self, group):
+        """Щелчок по полоске открывает окно на той станции, по плашкам которой щёлкнули."""
+        if self.api._client:
+            stations = self._strip_stations()
+            if len(stations) > 1 or stations[0] != self.api._client.sn:
+                self.api.select_device(stations[min(group, len(stations) - 1)])
+        self.api.show_main()
 
     def _moved(self, offset, monitor):
         self.cfg["strip"]["offset"], self.cfg["strip"]["monitor"] = offset, monitor

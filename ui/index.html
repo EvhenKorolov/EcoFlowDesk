@@ -546,7 +546,7 @@ body.compact .mini-io { display: flex; }
         <div class="field"><label for="fEmail">E-mail аккаунта EcoFlow</label><input id="fEmail" type="email" spellcheck="false"></div>
         <div class="field"><label for="fPass">Пароль</label><input id="fPass" type="password"></div>
         <div class="field"><label for="fSn">Серийный номер основной станции (на корпусе или в приложении)</label><input id="fSn" spellcheck="false" placeholder="R331…"></div>
-        <p class="hint">Остальные станции аккаунта, в том числе те, к которым вам открыли доступ, появятся в списке в заголовке окна. Полоска на панели задач, значок и оповещения показывают основную станцию.</p>
+        <p class="hint">Остальные станции аккаунта, в том числе те, к которым вам открыли доступ, появятся в списке в заголовке окна. Значок в трее и оповещения показывают основную станцию, для полоски на панели задач станции выбираются отдельно.</p>
         <div class="field"><label for="fHost">Сервер</label>
           <select id="fHost"><option value="api.ecoflow.com">Глобальный — api.ecoflow.com</option><option value="api-e.ecoflow.com">Европа — api-e.ecoflow.com</option></select></div>
       </div>
@@ -603,6 +603,27 @@ function buildShowPane() {
 /* ---------- панель задач и трей ---------- */
 const STRIP_METRICS = [['soc', 'Заряд, %'], ['in', 'Вход, Вт'], ['out', 'Выход, Вт'], ['vin', 'Напряжение сети'], ['hz', 'Частота сети'], ['sun', 'Солнце, Вт'],
   ['eta', 'Время до полной / до разряда'], ['temp', 'Темп. батареи'], ['vout', 'Напряжение выхода AC'], ['amp', 'Ток батареи']];
+function buildStripDevices() {
+  const devs = (lastState && lastState.devices) || [], box = $('stripDevs');
+  box.replaceChildren();
+  if (devs.length < 2) return;
+  const saved = (cfg.strip.devices || []).filter(sn => devs.some(d => d.sn === sn));
+  const on = new Set(saved.length ? saved : [devs[0].sn]);          // первая в списке — основная
+  box.innerHTML = '<div class="sub-h">Станции на полоске</div><div class="checks"></div><p class="hint">Можно выбрать несколько. Щелчок по плашкам станции открывает её в окне.</p>';
+  for (const d of devs) {
+    const l = document.createElement('label'); l.className = 'check';
+    l.innerHTML = '<input type="checkbox"><span class="box"></span><span class="nm"></span>';
+    l.querySelector('.nm').textContent = d.name;
+    const inp = l.querySelector('input'); inp.checked = on.has(d.sn);
+    inp.onchange = () => {
+      inp.checked ? on.add(d.sn) : on.delete(d.sn);
+      cfg.strip.devices = devs.map(x => x.sn).filter(sn => on.has(sn));
+      api.save_prefs({ strip: { devices: cfg.strip.devices } });
+      if (!on.size) buildStripDevices();                            // совсем без станций нельзя — вернётся основная
+    };
+    box.querySelector('.checks').append(l);
+  }
+}
 function buildBarPane() {
   const st = cfg.strip || {};
   const items = st.items || [];
@@ -610,6 +631,7 @@ function buildBarPane() {
   $('barPane').innerHTML = `
     <p class="hint">Полоска с показателями поверх панели задач. Перетащите её мышью вдоль панели куда удобно — место запомнится и сохранится после перезагрузки Windows. Щелчок открывает окно.</p>
     <div class="checks">${sw('strip.enabled', 'Показывать на панели задач', st.enabled !== false)}${sw('strip.labels', 'Подписи у значений', st.labels !== false)}${sw('strip.locked', 'Закрепить на месте', !!st.locked)}</div>
+    <div id="stripDevs"></div>
     <div class="sub-h">Что выводить</div>
     <div class="checks">${STRIP_METRICS.map(([id, n]) => `<label class="check"><input type="checkbox" data-item="${id}" ${items.includes(id) ? 'checked' : ''}><span class="box"></span>${n}</label>`).join('')}</div>
     <p class="hint"><button type="button" class="link" id="stripReset">Вернуть полоску к часам</button></p>
@@ -637,6 +659,7 @@ function buildBarPane() {
     cfg.strip.items = STRIP_METRICS.map(([id]) => id).filter(id => on.has(id));
     api.save_prefs({ strip: { items: cfg.strip.items } });
   });
+  buildStripDevices();
   $('stripReset').onclick = () => api.save_prefs({ strip: { reset_pos: true } });
   $('ntOff').onclick = () => api.test_notify('off');
   $('ntOn').onclick = () => api.test_notify('on');
