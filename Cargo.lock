@@ -528,7 +528,7 @@ checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
 
 [[package]]
 name = "ecoflow-desk"
-version = "2.1.1"
+version = "2.1.2"
 dependencies = [
  "ab_glyph",
  "base64 0.22.1",

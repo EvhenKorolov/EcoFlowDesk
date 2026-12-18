@@ -390,7 +390,7 @@ fn delta2(d: &Flat) -> View {
         fan: g.any(&["bms_emsStatus.fanLevel", "inv.fanState"]),
         errors: g.errors(&[
             ("станция", "pd.errCode"),
-            ("батарея", "bms_bmsStatus.errCode"),
+            ("батарея", "bms_bmsStatus.bmsFault"), // errCode — код состояния: у исправной полной батареи он равен 6
             ("инвертор", "inv.errCode"),
             ("MPPT", "mppt.faultCode"),
         ]),
@@ -431,6 +431,16 @@ mod tests {
             ("v3.flow_info_ac_out", 14.), ("v3.flow_info_12v", 4.),
             ("v3bms0.vol", 53260.), ("v3bms0.amp", -66.), ("v3bms0.soh", 100.), ("v3bms0.design_cap", 40000.), ("v3bms0.f32_show_soc", 98.95),
             ("v3bms0.cell_vol.0", 3339.), ("v3bms0.cell_vol.1", 3343.)])
+    }
+
+    #[test]
+    fn full_battery_is_not_an_error() {
+        let errors = |fault| {
+            let d = flat(&[("pd.soc", 100.), ("bms_bmsStatus.errCode", 6.), ("bms_bmsStatus.allErrCode", 8388672.), ("bms_bmsStatus.bmsFault", fault)]);
+            build(&d, "R331X", "").unwrap().errors
+        };
+        assert!(errors(0.).is_empty());
+        assert_eq!(errors(3.), [("батарея", 3)]);
     }
 
     #[test]
