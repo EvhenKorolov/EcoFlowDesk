@@ -539,7 +539,7 @@ class Api:
             devices.append({"sn": dev.sn, "name": dev.name, "shared": dev.shared, "soc": soc,
                             "status": dev.status(getattr(c, "status", "online"))})
         return {
-            "configured": True, "demo": self._demo, "status": snap["status"], "error": snap["error"],
+            "configured": True, "visible": self._visible(), "demo": self._demo, "status": snap["status"], "error": snap["error"],
             "age": snap["age"], "view": view, "hist_rev": f'{snap["sn"]}:{self._history(snap["sn"]).rev}',
             "sn": snap["sn"], "name": snap["name"], "shared": snap["shared"], "devices": devices,
         }
@@ -659,6 +659,13 @@ class Api:
         else:
             self.quit()
 
+    def _visible(self):
+        """Видно ли окно. Спрятанная в трей страница сама этого не знает и продолжала бы рисовать анимацию."""
+        try:
+            return bool(desktop.user32.IsWindowVisible(self._window.native.Handle.ToInt64()))
+        except Exception:
+            return True
+
     def hide_to_tray(self):
         self._remember_position()
         if self._window:
@@ -669,6 +676,7 @@ class Api:
             return
         self._window.show()
         self._window.restore()
+        self._window.evaluate_js("Hero.pause(false)")
         if settings:
             self._window.evaluate_js("openSettings()")
 

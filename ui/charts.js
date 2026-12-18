@@ -86,26 +86,40 @@ function timeChart(box, o) {
     }
     body += `<path d="${path(pts, s.key, y)}" fill="none" style="stroke:${s.color}" stroke-width="${s.width || 1.6}" ${s.dash ? `stroke-dasharray="${s.dash}"` : ''}/>`;
   });
-  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><defs>${defs}</defs><g class="grid">${g}</g>${o.extra ? o.extra({ x, yl, yr, W, H, L, R, T, B }) : ''}${body}
+  // световые стебли: зажигаются у курсора и гаснут следом за ним
+  function stems() {
+    let out = '', j = 0;
+    for (let sx = L + 2; sx < W - R; sx += 5) {
+      while (j < o.pts.length - 1 && x(o.pts[j + 1].t) <= sx) j++;
+      const p = o.pts[j];
+      if (!p || Math.abs(x(p.t) - sx) > 6) continue;
+      const [k, c] = o.stems.reduce((a, b) => (p[b[0]] || 0) > (p[a[0]] || 0) ? b : a);
+      if (p[k] > 0) out += `<line class="stem" data-x="${sx}" x1="${sx}" x2="${sx}" y1="${H - B}" y2="${yl(p[k]).toFixed(1)}" style="stroke:${c}"/>`;
+    }
+    return out;
+  }
+  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><defs>${defs}</defs><g class="grid">${g}</g>${o.extra ? o.extra({ x, yl, yr, W, H, L, R, T, B }) : ''}${body}${o.stems ? stems() : ''}
     <line class="cursor" x1="0" x2="0" y1="${T}" y2="${H - B}" style="display:none"/></svg><div class="tip hidden"></div>`;
   if (o.tip) attachTip(box, o.pts, x, L, W - R, o.tip);
 }
 
 function attachTip(box, pts, x, l, r, fmt) {
   const svg = box.querySelector('svg'), cur = box.querySelector('.cursor'), tip = box.querySelector('.tip');
+  const stems = [...box.querySelectorAll('.stem')];
   box.onmousemove = e => {
     const rc = box.getBoundingClientRect(), mx = (e.clientX - rc.left) * (svg.viewBox.baseVal.width / rc.width);
     if (mx < l || mx > r || !pts.length) return box.onmouseleave();
     let best = pts[0];
     for (const p of pts) if (Math.abs(x(p.t) - mx) < Math.abs(x(best.t) - mx)) best = p;
     const px = x(best.t);
+    for (const s of stems) { const k = Math.max(0, 1 - Math.abs(s.dataset.x - mx) / 34); s.classList.toggle('hit', k > 0); s.style.opacity = k ? (k * .95).toFixed(2) : 0; }
     cur.setAttribute('x1', px); cur.setAttribute('x2', px); cur.style.display = '';
     tip.innerHTML = `<b>${hm(best.t)}</b>${fmt(best)}`;
     tip.classList.remove('hidden');
     const left = px / svg.viewBox.baseVal.width * rc.width;
     tip.style.left = Math.min(rc.width - tip.offsetWidth - 2, Math.max(2, left + 10)) + 'px';
   };
-  box.onmouseleave = () => { cur.style.display = 'none'; tip.classList.add('hidden'); };
+  box.onmouseleave = () => { for (const s of stems) { s.classList.remove('hit'); s.style.opacity = 0; } cur.style.display = 'none'; tip.classList.add('hidden'); };
 }
 const tipRow = (c, n, v) => `<div><i style="background:${c}"></i>${n}<span>${v}</span></div>`;
 
@@ -122,6 +136,7 @@ function chartPower(box, pts, hours) {
   timeChart(box, {
     pts: d, t0: Math.min(d[0].t, now - hours * 3600 * .02), t1: now,
     lmax: niceMax(Math.max(50, ...d.map(p => Math.max(p.in || 0, p.out || 0)))), rmax: 100, runit: '%',
+    stems: [['in', 'var(--done)'], ['out', 'var(--out)']],
     series: [{ key: 'in', color: 'var(--done)', area: 1 }, { key: 'out', color: 'var(--out)', area: 1 }, { key: 'soc', color: 'var(--warn)', axis: 'r', dash: '4 3', width: 1.4 }],
     tip: p => tipRow('var(--done)', 'вход', `${nfc(p.in)} Вт`) + tipRow('var(--out)', 'выход', `${nfc(p.out)} Вт`) + tipRow('var(--warn)', 'заряд', `${nfc(p.soc)}%`),
   });
@@ -228,13 +243,26 @@ function chartEnergy(box, totals, hist) {
   let bars = '';
   hours.forEach((h, i) => {
     const x = L + 2 + i * bw, hh = new Date(h.t * 1000).getHours();
-    const tt = `${String(hh).padStart(2, '0')}:00–${String((hh + 1) % 24).padStart(2, '0')}:00\nполучено ${nfc(h.in)} Вт·ч, отдано ${nfc(h.out)} Вт·ч${h.sun > 1 ? `, солнце ${nfc(h.sun)}` : ''}`;
-    bars += `<g><title>${tt}</title><rect x="${x + 1}" y="${mid - sc(h.in)}" width="${bw - 2}" height="${sc(h.in)}" rx="1.5" style="fill:var(--done)"/>`
+    bars += `<g class="hb"><rect x="${x + 1}" y="${mid - sc(h.in)}" width="${bw - 2}" height="${sc(h.in)}" rx="1.5" style="fill:var(--done)"/>`
       + (h.sun > 1 ? `<rect x="${x + 1}" y="${mid - sc(h.sun)}" width="${bw - 2}" height="${sc(h.sun)}" rx="1.5" style="fill:var(--warn)"/>` : '')
       + `<rect x="${x + 1}" y="${mid}" width="${bw - 2}" height="${sc(h.out)}" rx="1.5" style="fill:var(--out)"/></g>`;
     if (hh % 6 === 0) g += `<text x="${x + bw / 2}" y="${H - 2}" text-anchor="middle">${String(hh).padStart(2, '0')}</text>`;
   });
-  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><g class="grid">${g}</g>${bars}</svg>`;
+  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><g class="grid">${g}</g>${bars}</svg><div class="tip hidden"></div>`;
+  // столбики до курсора горят, остальные гаснут; в подсказке час и сумма с начала суток на графике
+  const gs = [...box.querySelectorAll('.hb')], tip = box.querySelector('.tip'), two = n => String(n % 24).padStart(2, '0');
+  box.onmousemove = e => {
+    const rc = box.getBoundingClientRect(), i = Math.floor(((e.clientX - rc.left) * W / rc.width - L - 2) / bw);
+    if (i < 0 || i > 23) return box.onmouseleave();
+    gs.forEach((x, n) => { x.classList.toggle('dim', n > i); x.classList.toggle('cur', n === i); });
+    const h = hours[i], hh = new Date(h.t * 1000).getHours(), upTo = k => hours.slice(0, i + 1).reduce((a, x) => a + x[k], 0);
+    tip.innerHTML = `<b>${two(hh)}:00–${two(hh + 1)}:00</b>` + tipRow('var(--done)', 'получено', `${nfc(h.in)} Вт·ч`) + (h.sun > 1 ? tipRow('var(--warn)', 'солнце', `${nfc(h.sun)} Вт·ч`) : '')
+      + tipRow('var(--out)', 'отдано', `${nfc(h.out)} Вт·ч`) + `<b style="margin:5px 0 0">всего к этому часу: +${nfc(upTo('in'))} / −${nfc(upTo('out'))} Вт·ч</b>`;
+    tip.classList.remove('hidden');
+    const px = (L + 2 + (i + 1) * bw) / W * rc.width, w = tip.offsetWidth;
+    tip.style.left = Math.max(2, px + w + 8 > rc.width ? px - bw - w - 8 : px + 8) + 'px';
+  };
+  box.onmouseleave = () => { gs.forEach(x => x.classList.remove('dim', 'cur')); tip.classList.add('hidden'); };
 }
 
 /* Куда уходит мощность сейчас + средние за период */
