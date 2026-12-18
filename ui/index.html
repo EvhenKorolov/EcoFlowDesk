@@ -18,14 +18,14 @@
   --edge: rgba(255,255,255,.12); --edge-soft: rgba(255,255,255,.07); --well: rgba(255,255,255,.06);
   --field: rgba(0,0,0,.22); --shine: rgba(255,255,255,.06); --drop: rgba(0,0,0,.6);
   --muted: rgba(var(--ink-rgb), .62); --faint: rgba(var(--ink-rgb), .4);
-  --radius: 18px; --tb-h: 40px; --veil: 60%; --mx: -400px; --my: -400px;
+  --radius: 18px; --tb-h: 40px; --mx: -400px; --my: -400px;
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; overflow: hidden; }
 body {
   font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; font-size: 13px;
-  color: var(--text); background: transparent; -webkit-font-smoothing: antialiased; user-select: none;
+  color: var(--text); background: var(--bg); -webkit-font-smoothing: antialiased; user-select: none;
 }
 body.light { color-scheme: light; }
 body.fade, body.fade * { transition: background-color .4s, color .4s, border-color .4s !important; }
@@ -40,7 +40,7 @@ button:focus-visible { outline: 2px solid rgba(var(--accent-rgb), .7); outline-o
     radial-gradient(60% 45% at 12% 0%, var(--blob1), transparent 70%),
     radial-gradient(55% 40% at 100% 100%, var(--blob2), transparent 70%),
     radial-gradient(40% 30% at 90% 10%, var(--blob3), transparent 70%),
-    linear-gradient(170deg, color-mix(in srgb, var(--top) var(--veil), transparent), color-mix(in srgb, var(--bottom) var(--veil), transparent)); }
+    linear-gradient(170deg, var(--top), var(--bottom)); }
 
 /* Стекло: заливка светлее сверху, грань ловит свет сверху слева и снизу справа, а рядом с курсором разгорается */
 .glass { position: relative; border-radius: var(--radius); background: linear-gradient(165deg, var(--glass-hi), var(--glass) 42%, var(--glass-lo));
@@ -335,8 +335,6 @@ body.compact .flow { display: none; }
 .check .box::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--faint); transition: left .25s cubic-bezier(.3,1.4,.5,1), background .2s; }
 .check input:checked + .box { background: rgba(var(--accent-rgb), .35); border-color: rgba(var(--accent-rgb), .7); }
 .check input:checked + .box::after { left: 14px; background: var(--accent); }
-.slide { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; font-size: 12.5px; }
-.slide input { flex: 1; min-width: 0; accent-color: var(--accent); } .slide output { width: 40px; text-align: right; font-variant-numeric: tabular-nums; }
 .seg.wide { display: flex; margin-bottom: 14px; } .seg.wide button { flex: 1; height: 28px; font-size: 12.5px; }
 .link { border: 0; background: none; color: var(--accent-ink); cursor: pointer; font-size: 12px; padding: 0; }
 
@@ -539,8 +537,6 @@ body.compact .mini-io { display: flex; }
           <select id="fHost"><option value="api.ecoflow.com">Глобальный — api.ecoflow.com</option><option value="api-e.ecoflow.com">Европа — api-e.ecoflow.com</option></select></div>
       </div>
       <div data-pane="look" class="hidden">
-        <div class="sub-h">Прозрачность окна</div>
-        <label class="slide"><input type="range" id="fGlass" min="0" max="100" step="5" aria-label="Прозрачность окна"><output id="fGlassOut"></output></label>
         <div class="sub-h">Анимация заряда</div>
         <div class="seg wide" id="fCharge"><button type="button" data-v="orb">Стеклянный шар</button><button type="button" data-v="tube">Световая трубка</button></div>
         <div class="sub-h">Тёмные темы</div><div class="themes" id="themesDark"></div>
@@ -660,16 +656,10 @@ function buildBarPane() {
   $('barPane').querySelectorAll('[data-nt]').forEach(b => b.onclick = () => api.test_notify(b.dataset.nt));
 }
 
-// 0 — окно непрозрачное, 100 — сквозь него лучше всего виден рабочий стол
 function applyLook() {
-  const g = cfg.glass ?? 55;
-  document.documentElement.style.setProperty('--veil', `${Math.round(100 - g * (document.body.classList.contains('light') ? .5 : .62))}%`);
   Hero.style(cfg.charge);
-  $('fGlass').value = g; $('fGlassOut').textContent = g + '%';
   $('fCharge').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === (cfg.charge || 'orb')));
 }
-$('fGlass').oninput = e => { cfg.glass = +e.target.value; applyLook(); };
-$('fGlass').onchange = () => api.save_prefs({ glass: cfg.glass });
 $('fCharge').onclick = e => { const v = e.target.dataset.v; if (v) { cfg.charge = v; applyLook(); api.save_prefs({ charge: v }); } };
 // свет на гранях стекла идёт за курсором; не чаще одного раза за кадр
 let glint = null;
@@ -685,7 +675,7 @@ function buildThemes() {
   $('themesDark').innerHTML = THEMES.filter(t => t.dark).map(card).join('');
   $('themesLight').innerHTML = THEMES.filter(t => !t.dark).map(card).join('');
   document.querySelectorAll('.theme').forEach(b => b.onclick = () => {
-    cfg.theme = b.dataset.theme; applyTheme(cfg.theme, true); applyLook(); api.save_prefs({ theme: cfg.theme });
+    cfg.theme = b.dataset.theme; applyTheme(cfg.theme, true); api.save_prefs({ theme: cfg.theme });
     document.querySelectorAll('.theme').forEach(x => x.classList.toggle('active', x === b));
     if (lastState) render(lastState);
   });

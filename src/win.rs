@@ -7,7 +7,7 @@ use windows_sys::{
     Win32::{
         Foundation::{GetLastError, ERROR_ALREADY_EXISTS, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM},
         Graphics::Gdi::*,
-        System::{LibraryLoader::{GetModuleHandleW, GetProcAddress}, Registry::*, SystemInformation::GetLocalTime, Threading::*},
+        System::{LibraryLoader::GetModuleHandleW, Registry::*, SystemInformation::GetLocalTime, Threading::*},
         UI::{HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
     },
 };
@@ -145,35 +145,6 @@ pub fn cursor() -> POINT {
     let mut p = POINT { x: 0, y: 0 };
     unsafe { GetCursorPos(&mut p) };
     p
-}
-
-// ---------------------------------------------------------------- стекло
-/// Размывает то, что лежит под прозрачным окном. Штатный акрил DWM гаснет у окна без фокуса, а виджет
-/// почти всегда без фокуса, поэтому используется SetWindowCompositionAttribute.
-pub fn set_blur(h: HWND, on: bool, tint: (u8, u8, u8)) {
-    #[repr(C)]
-    struct Accent {
-        state: u32,
-        flags: u32,
-        color: u32,
-        anim: u32,
-    }
-    #[repr(C)]
-    struct Data {
-        attr: u32,
-        data: *mut Accent,
-        size: usize,
-    }
-    const ACCENT_POLICY: u32 = 19;
-    const ACRYLIC: u32 = 4;
-    unsafe {
-        let Some(f) = GetProcAddress(GetModuleHandleW(wide("user32.dll").as_ptr()), c"SetWindowCompositionAttribute".as_ptr().cast()) else { return };
-        let set: unsafe extern "system" fn(HWND, *mut Data) -> BOOL = std::mem::transmute(f);
-        // цвет 0xAABBGGRR; с нулевой непрозрачностью акрил не включается
-        let color = 1 << 24 | u32::from(tint.2) << 16 | u32::from(tint.1) << 8 | u32::from(tint.0);
-        let mut a = Accent { state: if on { ACRYLIC } else { 0 }, flags: 0, color, anim: 0 };
-        set(h, &mut Data { attr: ACCENT_POLICY, data: &mut a, size: size_of::<Accent>() });
-    }
 }
 
 // ---------------------------------------------------------------- показ окна
