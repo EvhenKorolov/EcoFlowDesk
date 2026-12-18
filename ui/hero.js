@@ -1,162 +1,130 @@
-// Главный блок: кольцо из лучей и световые дорожки позади него. Рисуется на двух canvas.
-// Дорожки видны сквозь рифлёное стекло, под курсором рёбра расправляются.
-// Дорожки — путь энергии: при зарядке свет стекает по стене и выходит к зрителю, при разрядке уходит вверх.
+// Главный блок: стеклянный сосуд с жидким светом и шёлковые нити энергии. Рисует видеокарта (WebGL).
+// При зарядке нити стягиваются в сосуд, при разрядке расходятся из него; уровень равен заряду.
 const Hero = (() => {
-  const TAU = Math.PI * 2, TICKS = 100, FRAME = 42;      // ~24 кадра в секунду: виджет висит весь день и не должен греть процессор
-  const st = { soc: 0, shown: 0, mode: '', w: 0, sun: false, fresh: false };
-  let pal = null, lanes = [], base = null, baseKey = '', size = '', last = 0, clock = 0, started = false, paused = false;
+  const FRAME = 42;                                        // ~24 кадра в секунду: виджет висит весь день и не должен греть процессор
+  const st = { soc: 0, shown: 0, mode: '', w: 0, fresh: false, style: 'orb', power: 0, dir: 0 };
+  let gl = null, U = null, last = 0, clock = 0, started = false, paused = false, pal = null;
   const still = matchMedia('(prefers-reduced-motion: reduce)');
   const el = id => document.getElementById(id);
-  const rgba = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
-  const mix = (a, b, k) => a.map((x, i) => Math.round(x + (b[i] - x) * k));
-  const hex = s => /^#[0-9a-f]{6}$/i.test(s) ? [1, 3, 5].map(i => parseInt(s.slice(i, i + 2), 16)) : [120, 160, 220];
+  const hex = s => /^#[0-9a-f]{6}$/i.test(s) ? [1, 3, 5].map(i => parseInt(s.slice(i, i + 2), 16) / 255) : [.4, .6, .9];
   const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
-  // псевдослучайные, но постоянные числа: дорожки не прыгают при перерисовке
-  const rnd = n => { const x = Math.sin(n * 127.1 + 11.7) * 43758.5453; return x - Math.floor(x); };
 
-  function palette() {
-    const c = n => hex(cssv(n)), light = document.body.classList.contains('light');
-    const soc = c(st.soc < 15 ? '--late' : st.soc < 35 ? '--warn' : '--done');
-    return { light, soc, accent: c('--accent'), warn: c('--warn'), ink: c('--text'), bg: c('--bg'), hot: light ? mix(soc, [0, 0, 0], .25) : mix(soc, [255, 255, 255], .72) };
-  }
+  const FRAG = `precision highp float;
+uniform vec2 R, C; uniform float Q, X, T, S, G, P, L, F; uniform vec3 A, B, K;
+float h(vec2 p) { p = fract(p * vec2(.1031, .1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
+float n(vec2 x) { vec2 i = floor(x), f = fract(x); f = f * f * (3. - 2. * f);
+  return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
+vec4 over(vec4 a, vec4 b) { return a + b * (1. - a.a); }
+vec4 ink(vec3 c, float a) { a = clamp(a, 0., 1.); return vec4(c * a, a); }
 
-  // Штрихи одного вида собираются в общий контур: полсотни вызовов вместо тысячи, отрисовка в разы дешевле
-  function batch(c) {
-    const m = new Map();
-    return {
-      path(col, a, w) {
-        const key = `${rgba(col, a.toFixed(2))}|${w.toFixed(1)}`;
-        let p = m.get(key); if (!p) m.set(key, p = new Path2D());
-        return p;
-      },
-      flush() { for (const [k, p] of m) { const [s, w] = k.split('|'); c.strokeStyle = s; c.lineWidth = +w; c.stroke(p); } },
-    };
+// нити энергии; у сосуда сходятся в пучок
+vec4 silk(vec2 p) {
+  float dx = p.x - C.x, far = smoothstep(Q * .5, R.x * .62, abs(dx)), a = 0.; vec3 c = vec3(0);
+  for (int i = 0; i < 6; i++) {
+    float f = float(i), y = C.y + (f - 2.5) * 27. * far
+      + (sin(p.x * .012 + f * 1.3 + T * .32) * (12. + 5. * f) + sin(p.x * .027 - T * .41 + f * 2.3) * 7.) * mix(.12, 1., far);
+    float d = abs(p.y - y), go = pow(.5 + .5 * sin(p.x * (.017 + .003 * f) + T * G * (1.5 + 2.2 * P) + f * 2.4), 7.);
+    float line = exp(-d * d / (1.3 + 3. * far)) * .75 + exp(-d / (5. + 13. * far)) * .24;
+    float k = line * mix(.3, .2 + go * (.8 + .7 * P), abs(G)); vec3 col = mix(A, B, fract(f * .37 + .1));
+    c += mix(col, vec3(1), go * .3 * (1. - L)) * k; a += k;
   }
-  const step = (x, n) => Math.round(x * n) / n;
+  float text = mix(1., .42, smoothstep(C.x + Q, C.x + Q * 1.5, p.x));      // под текстом бледнее
+  return vec4(c, a * mix(.45, .9, L)) * text * mix(1., .75, L);
+}
 
-  /* ---------- дорожки ---------- */
-  function buildLanes(W, H) {
-    const n = Math.round(clamp(W / 6, 30, 110)), cx = W * .5, half = W * .4, bend = H * .56, r = H * .16;
-    lanes = [];
-    for (let i = 0; i < n; i++) {
-      const u = clamp((i + .5 + (rnd(i) - .5) * 1.3) / n, 0, 1) * 2 - 1, pts = [];
-      for (let k = 0; k <= 6; k++) pts.push([cx + u * half, -4 + (bend + 4) * k / 6]);
-      for (let k = 1; k <= 8; k++) {                                // скругление у пола
-        const a = k / 8 * Math.PI / 2, d = (1 - Math.cos(a)) * .16;
-        pts.push([cx + u * half * (1 + d * 1.1), bend + r * Math.sin(a)]);
-      }
-      for (let k = 1; k <= 10; k++) {                               // пол с перспективой
-        const d = .16 + k / 10 * .95;
-        pts.push([cx + u * half * (1 + d * 1.1), bend + r + (H - bend - r + 6) * Math.pow(k / 10, 1.25)]);
-      }
-      lanes.push({ pts, edge: (1 - .55 * u * u) * veil((cx + u * half) / W), tone: rnd(i + 300), seed: rnd(i + 70), speed: .7 + rnd(i + 150) * .7, len: .16 + rnd(i + 220) * .2, w: .7 + rnd(i + 400) * .7 });
-    }
-  }
-  function at(p, s) {
-    const f = clamp(s, 0, 1) * (p.length - 1), i = Math.min(p.length - 2, Math.floor(f)), k = f - i;
-    return [p[i][0] + (p[i + 1][0] - p[i][0]) * k, p[i][1] + (p[i + 1][1] - p[i][1]) * k];
-  }
-  function tone(l) {
-    const { soc, accent, warn, ink } = pal;
-    if (l.tone < .14) return mix(soc, ink, .55);
-    if (st.mode === 'charging') return l.tone < (st.sun ? .62 : .34) ? warn : soc;
-    if (st.mode === 'discharging') return l.tone < .46 ? accent : l.tone < .62 ? warn : soc;
-    return soc;
-  }
-  // Неподвижная часть дорожек рисуется один раз и дальше просто копируется
-  function baseLayer(W, H, k, live, px) {
-    const key = [size, px, live, st.mode, st.sun, pal.light, pal.soc, pal.accent].join();
-    if (key === baseKey) return base;
-    baseKey = key; base = document.createElement('canvas'); base.width = Math.round(W * px); base.height = Math.round(H * px);
-    const c = base.getContext('2d'); c.scale(px, px); c.lineJoin = 'round';
-    c.globalCompositeOperation = pal.light ? 'source-over' : 'lighter';
-    for (const l of lanes) {
-      c.beginPath(); l.pts.forEach(p => c.lineTo(p[0], p[1]));
-      c.lineWidth = l.w * .8; c.strokeStyle = rgba(tone(l), (live ? .17 : .08) * l.edge * k); c.stroke();
-    }
-    return base;
-  }
-  // под текстом дорожки бледнее
-  const veil = x => x < .32 ? 1 : x < .44 ? 1 - (x - .32) / .12 * .66 : x < .64 ? .35 : .35 + (x - .64) / .36 * .45;
-  function drawLanes(c, W, H, px) {
-    c.clearRect(0, 0, W, H);
-    const live = st.fresh && (st.mode === 'charging' || st.mode === 'discharging'), dir = st.mode === 'discharging' ? -1 : 1;
-    const power = clamp(Math.log10(1 + st.w) / 3.2, 0, 1), k = pal.light ? .62 : 1;
-    c.drawImage(baseLayer(W, H, k, live, px), 0, 0, W, H);
-    c.globalCompositeOperation = pal.light ? 'source-over' : 'lighter';
-    c.lineCap = 'butt'; c.lineJoin = 'round';                      // с круглыми концами на стыках хвоста видны бусинки
-    const pen = batch(c);
-    for (const l of lanes) {
-      if (!live) break;
-      const col = tone(l), edge = l.edge;
-      const lit = .45 + .55 * power;                                // чем больше ватт, тем больше дорожек с импульсами
-      if (l.seed > lit) continue;
-      for (let m = 0; m < 2; m++) {
-        let q = (clock * .24 * l.speed * (.55 + power) + l.seed * 7.3 + m * .53) % 1;
-        q = q * (1 + l.len);
-        const N = 6;
-        for (let j = 0; j < N; j++) {                               // хвост импульса гаснет
-          const a = q - l.len * (j + 1) / N, b = q - l.len * j / N;
-          if (b <= 0 || a >= 1) continue;
-          const s0 = dir > 0 ? a : 1 - a, s1 = dir > 0 ? b : 1 - b, f = Math.pow(1 - j / N, 1.7) * edge * k;
-          const pt = [0, .5, 1].map(z => at(l.pts, s0 + (s1 - s0) * z)), w = step(l.w, 4);
-          const line = p => { p.moveTo(...pt[0]); p.lineTo(...pt[1]); p.lineTo(...pt[2]); };
-          if (j < 2) line(pen.path(col, step(.1 * f, 40), w * 4.5));
-          line(pen.path(j ? col : mix(col, pal.hot, .6), step(.8 * f, 12), w * 1.25));
-        }
-      }
-    }
-    pen.flush();
-    c.globalCompositeOperation = 'source-over';
-  }
+vec3 liquid(vec2 q, float depth) {
+  vec2 w = q * 2.6 + vec2(0, T * .35 * (G == 0. ? .3 : G));
+  float a = n(w + n(w * 1.7 + T * .2) * 1.8), v = pow(1. - abs(a * 2. - 1.), 3.);
+  vec3 hue = mix(A, B, clamp(.15 + depth * .55 + (a - .5) * .5, 0., 1.));
+  return mix(hue * (.34 + .3 * a) + hue * v * (.3 + .3 * P) , mix(vec3(1), hue, .38 + .25 * a + .1 * v), L);
+}
 
-  /* ---------- рифлёное стекло ---------- */
-  const RIB = 13, reed = { x: -1, open: 0, buf: document.createElement('canvas'), rib: null, key: '' };
-  function ribShade(H, px) {                                        // блик слева, тень справа
-    const key = [H, px, pal.light].join();
-    if (reed.key === key) return reed.rib;
-    const r = document.createElement('canvas'); r.width = Math.ceil(RIB * px); r.height = 1;
-    const c = r.getContext('2d'), g = c.createLinearGradient(0, 0, r.width, 0), [a, b] = pal.light ? [.5, .07] : [.07, .15];
-    g.addColorStop(0, `rgba(255,255,255,${a})`); g.addColorStop(.35, 'rgba(255,255,255,0)'); g.addColorStop(.6, 'rgba(0,0,0,0)'); g.addColorStop(1, `rgba(0,0,0,${b})`);
-    c.fillStyle = g; c.fillRect(0, 0, r.width, 1);
-    reed.key = key; return reed.rib = r;
+vec4 orb(vec2 q) {
+  float r = length(q), z = sqrt(max(0., 1. - r * r)), rim = pow(1. - z, 2.6);
+  vec4 o = silk(C + q * Q * mix(.5, 1.9, r * r * r)) * .9;                  // сквозь шар нити видны искажёнными
+  o = over(o, ink(mix(K, vec3(1), L * .6), mix(.42, .35, L)));
+  float ly = .88 - 1.76 * S, hw = sqrt(max(.001, 1. - ly * ly)), u = clamp(q.x / hw, -1., 1.);
+  float lip = hw * .17 * sqrt(1. - u * u), amp = .4 + .6 * abs(G);
+  float wave = (sin(q.x * 5. + T * 2.1) * .022 + sin(q.x * 9.5 - T * 2.9) * .012) * amp * (1. + P);
+  float front = ly + lip + wave, back = ly - lip + wave * .5, e = 1.6 / Q;
+  float bub = 0.;
+  for (int i = 0; i < 7; i++) {                                             // пузырьки
+    float f = float(i), s = fract(T * (.09 + .05 * h(vec2(f, 3.))) * (1. + P) * abs(G) + h(vec2(f, 7.)));
+    vec2 b = vec2((h(vec2(f, 1.)) - .5) * 1.2 + sin(T + f * 2.) * .03, mix(.9, front, G < 0. ? 1. - s : s));
+    float d = length(q - b) / (.018 + .03 * h(vec2(f, 5.))); bub += (smoothstep(1., .8, d) * .25 + smoothstep(.25, .0, abs(d - .85)) * .5) * sin(s * 3.1416);
   }
-  function drawReed(c, W, H, px) {
-    const shade = ribShade(H, px);
-    c.clearRect(0, 0, W, H);
-    for (let x = 0; x < W; x += RIB) {
-      const mid = x + RIB / 2, d = clamp(1 - Math.abs(mid - reed.x) / 64, 0, 1), k = 1 - reed.open * d * d * (3 - 2 * d);
-      const w = RIB * (1 + 1.5 * k), sx = clamp(mid - w / 2, 0, W - w);     // ребро собирает в себя соседние дорожки
-      c.drawImage(reed.buf, sx * px, 0, w * px, H * px, x, 0, RIB, H);
-      if (k > .02) { c.globalAlpha = k; c.drawImage(shade, x, 0, RIB, H); c.globalAlpha = 1; }
+  vec3 body = liquid(q * (1. + r * r * .35), q.y - ly) * (1. + .5 * smoothstep(.55, 1., r) * (q.y * .7 + .3)) + vec3(1) * bub * .55 * abs(G);
+  float rip = .5 + .5 * sin(length((q - vec2(0, ly)) * vec2(1, 5.5)) * 20. - T * 5. * G);
+  vec3 top = mix(mix(A, vec3(1), .28 + .22 * rip * abs(G)), vec3(1), L * .35);
+  if (S > .004) {
+    o = over(ink(top, smoothstep(-e, e, q.y - back) * step(abs(q.x), hw) * .82), o);
+    o = over(ink(body, smoothstep(-e, e, q.y - front) * .93), o);
+    o.rgb += mix(A, vec3(1), .6) * exp(-pow((q.y - front) / .014, 2.)) * .55 * step(abs(q.x), hw) * o.a;
+  }
+  // стекло: край, окно-блик сверху, отсвет снизу
+  vec2 s = q - vec2(-.34, -.6); s = vec2(s.x * .86 - s.y * .5, s.x * .5 + s.y * .86);
+  float an = atan(q.y, q.x), win = smoothstep(1., .55, length(s * vec2(2.9, 7.5)));
+  float arc = smoothstep(.035, .0, abs(r - .915)) * smoothstep(.75, .2, abs(an + 2.2)), low = smoothstep(.06, .0, abs(r - .9)) * smoothstep(.95, .1, abs(an - .9));
+  o = over(ink(mix(vec3(1), A, .35), rim * .5 + smoothstep(.965, 1., r) * .35), o);
+  o = over(ink(vec3(1), win * .4 + arc * .55), o); o = over(ink(mix(A, vec3(1), .5), low * .5), o);
+  return o * smoothstep(1., 1. - 1.8 / Q, r);
+}
+
+// стеклянная трубка, по которой бежит свет
+vec4 tube(vec2 q) {
+  float r = length(q), t = (r - .845) / .145, e = 1. / Q / .145, a = fract(atan(q.x, -q.y) / 6.28318 + 1.), z = sqrt(max(0., 1. - t * t));
+  vec4 o = ink(mix(K, vec3(1), L * .6), .38 * smoothstep(.72, .66, r));
+  if (abs(t) < 1. + e) {
+    float len = 6.28318 * .845, end = (S - a) * len / .1, cap = S >= .999 ? 1. : smoothstep(-.12, .12, end - (1. - sqrt(max(0., 1. - t * t * 1.9))));
+    float inside = smoothstep(.74, .62, abs(t)) * cap * step(.002, S);
+    float go = pow(.5 + .5 * sin((a * 3. - T * G * (.22 + .25 * P)) * 6.28318), 6.), sw = n(vec2(a * 26. - T * G * 1.4, t * 1.6 + T * .3));
+    vec3 hue = mix(B, A, smoothstep(0., max(S, .05), a)), c = mix(hue * (.5 + .45 * sw), mix(vec3(1), hue, .7 + .2 * sw), L) + mix(hue, vec3(1), .6) * go * .75 * abs(G);
+    vec4 g = ink(mix(K, vec3(1), .12 + L * .6), .4); g = over(ink(c, inside * .96), g);
+    g = over(ink(mix(vec3(1), A, .3), pow(1. - z, 2.) * .42), g);
+    g = over(ink(vec3(1), smoothstep(.2, .0, abs(t - .46 * sign(-q.y - q.x * .6))) * (.15 + .5 * abs(dot(normalize(q), vec2(.5, .86))))), g);
+    o = over(g * smoothstep(1. + e, 1. - e, abs(t)), o);
+  }
+  return o;
+}
+
+void main() {
+  vec2 p = vec2(gl_FragCoord.x, 0) / X; p.y = R.y - gl_FragCoord.y / X;
+  vec2 q = (p - C) / Q; float r = length(q);
+  vec4 o = silk(p) * (F > .5 ? smoothstep(.72, .85, r) : 1.);      // внутри трубки нити мешали бы цифрам
+  o = over(o, ink(A, exp(-max(0., r - 1.) * 4.2) * (.16 + .16 * P) * step(1., r)));             // отсвет сосуда
+  if (r < 1.02) { vec4 g = F > .5 ? tube(q) : orb(q); float m = smoothstep(1., 1. - 1.8 / Q, r); o = o * (1. - (F > .5 ? g.a : m)) + g; }
+  gl_FragColor = min(o, vec4(1));
+}`;
+
+  function setup() {
+    const cv = el('heroCv');
+    gl = cv.getContext('webgl', { alpha: true, premultipliedAlpha: true, antialias: false, powerPreference: 'low-power' });
+    document.body.classList.toggle('nogl', !gl);           // без видеокарты кольцо рисует CSS
+    if (!gl) return;
+    const pr = gl.createProgram();
+    for (const [type, src] of [[gl.VERTEX_SHADER, 'attribute vec2 a; void main() { gl_Position = vec4(a, 0., 1.); }'], [gl.FRAGMENT_SHADER, FRAG]]) {
+      const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); gl.attachShader(pr, s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(s));
     }
+    gl.bindAttribLocation(pr, 0, 'a'); gl.linkProgram(pr); gl.useProgram(pr);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    U = Object.fromEntries([...'RCQXTSGPLFABK'].map(k => [k, gl.getUniformLocation(pr, k)]));
   }
 
-  /* ---------- кольцо ---------- */
-  function drawRing(c, S) {
-    c.clearRect(0, 0, S, S);
-    const m = S / 2, r0 = S * .325, room = S * .5 - 2 - r0, p = st.shown / 100, power = clamp(Math.log10(1 + st.w) / 3.2, 0, 1);
-    const on = st.fresh && (st.mode === 'charging' || st.mode === 'discharging'), dir = st.mode === 'discharging' ? -1 : 1;
-    const sweep = (clock * (.16 + .14 * power)) % 1;                // бегущая волна яркости
-    c.lineCap = 'round';
-    const pen = batch(c), width = Math.max(1.2, S / 100);
-    for (let i = 0; i < TICKS; i++) {
-      const q = (i + .5) / TICKS, a = q * TAU - Math.PI / 2, lit = q <= p;
-      const wave = .5 + .28 * Math.sin(a * 3 + clock * .5) + .22 * Math.sin(a * 5 - clock * .34 + 1.3);
-      let len = room * (.2 + .46 * wave * (.5 + .5 * power)), hot = 0;
-      if (lit && on && p > 0) {
-        let d = dir > 0 ? sweep * (p + .25) - q : q - (p - sweep * (p + .25));
-        if (d >= 0 && d < .16) hot = Math.pow(1 - d / .16, 1.6);
-        len += room * .2 * hot;
-      }
-      if (!lit) len *= .62;
-      const tip = lit && p - q < 1 / TICKS + .001;                  // последний луч — текущий заряд
-      const col = lit ? mix(mix(pal.soc, pal.accent, .42 * step(1 - q / Math.max(p, .01), 10)), pal.hot, Math.max(step(hot, 5) * .85, tip ? .9 : 0)) : pal.ink;
-      const line = pen.path(col, step(lit ? .78 + .22 * Math.max(hot, tip ? 1 : 0) : .17, 20), width);
-      const x = Math.cos(a), y = Math.sin(a), r1 = r0 + (tip ? Math.max(len, room * .62) : len);
-      line.moveTo(m + x * r0, m + y * r0); line.lineTo(m + x * r1, m + y * r1);
-    }
-    pen.flush();
+  function draw() {
+    const cv = el('heroCv'), W = cv.clientWidth, H = cv.clientHeight, k = Math.min(1.5, window.devicePixelRatio || 1);
+    if (!gl || !W) return;
+    const w = Math.round(W * k), h = Math.round(H * k);
+    if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+    const a = cv.getBoundingClientRect(), b = el('ring').getBoundingClientRect();
+    gl.viewport(0, 0, w, h);
+    gl.uniform2f(U.R, W, H); gl.uniform2f(U.C, b.left - a.left + b.width / 2, b.top - a.top + b.height / 2);
+    const f = { Q: b.width / 2 - 5, X: k, T: clock, S: st.shown / 100, G: st.dir, P: st.power, L: pal.light ? 1 : 0, F: st.style === 'tube' ? 1 : 0 };
+    for (const n in f) gl.uniform1f(U[n], f[n]);
+    gl.uniform3fv(U.A, pal.soc); gl.uniform3fv(U.B, pal.accent); gl.uniform3fv(U.K, pal.bg);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
   // Импульсы между значками: отдельная CSS-анимация перерисовывала бы окно на полной частоте монитора
@@ -167,44 +135,31 @@ const Hero = (() => {
     }
   }
 
-  function fit(cv) {
-    const k = Math.min(1.5, window.devicePixelRatio || 1), W = cv.clientWidth, H = cv.clientHeight;
-    if (cv.width !== Math.round(W * k) || cv.height !== Math.round(H * k)) { cv.width = Math.round(W * k); cv.height = Math.round(H * k); }
-    const c = cv.getContext('2d'); c.setTransform(k, 0, 0, k, 0, 0);
-    return [c, W, H, k];
-  }
-  function draw() {
-    const [c, W, H, px] = fit(el('heroCv')), [rc, S] = fit(el('ringCv'));
-    if (!W || !S) return;
-    if (size !== W + 'x' + H) { size = W + 'x' + H; buildLanes(W, H); }
-    const b = reed.buf, bw = Math.round(W * px), bh = Math.round(H * px);
-    if (b.width !== bw || b.height !== bh) { b.width = bw; b.height = bh; }
-    const bc = b.getContext('2d'); bc.setTransform(px, 0, 0, px, 0, 0);
-    drawLanes(bc, W, H, px); drawReed(c, W, H, px); drawRing(rc, S); drawFlow();
-  }
   function frame(now) {
-    const dt = Math.min(.1, (now - last) / 1000);
-    if (now - last >= FRAME - 4) {
-      last = now;
-      if (!paused && !document.hidden && el('hero').getBoundingClientRect().bottom > 0) {   // скрыт или прокручен за край — не рисуем
-        if (!still.matches) clock += dt;
-        st.shown += (st.soc - st.shown) * Math.min(1, dt * 4);
-        reed.open += ((reed.over ? 1 : 0) - reed.open) * Math.min(1, dt * 7);
-        draw();
-      }
-    }
     requestAnimationFrame(frame);
+    if (now - last < (st.dir ? FRAME : FRAME * 2) - 4) return;       // в покое хватает 12 кадров
+    const dt = Math.min(.1, (now - last) / 1000);
+    last = now;
+    if (paused || document.hidden || el('hero').getBoundingClientRect().bottom <= 0) return;   // скрыт или прокручен за край — не рисуем
+    if (!still.matches) clock += dt;
+    st.shown += (st.soc - st.shown) * Math.min(1, dt * 3);
+    draw(); drawFlow();
   }
 
   return {
     pause(on) { paused = on; },        // окно спрятано в трей: страница сама об этом не узнаёт
+    style(s) { st.style = s; },
     set(v, fresh) {
-      Object.assign(st, { soc: clamp(v.soc || 0, 0, 100), mode: v.mode, fresh, sun: (v.solar.w || 0) > (v.ac_in.w || 0), w: v.mode === 'charging' ? v.w_in || 0 : v.w_out || 0 });
-      pal = palette();
+      const live = fresh && (v.mode === 'charging' || v.mode === 'discharging'), w = v.mode === 'charging' ? v.w_in || 0 : v.w_out || 0;
+      Object.assign(st, { soc: clamp(v.soc || 0, 0, 100), dir: !live ? 0 : v.mode === 'charging' ? 1 : -1, power: live ? clamp(Math.log10(1 + w) / 3.2, 0, 1) : 0 });
+      const c = n => hex(cssv(n));
+      pal = { light: document.body.classList.contains('light'), soc: c(st.soc < 15 ? '--late' : st.soc < 35 ? '--warn' : '--done'), accent: c('--accent'), bg: c('--bg') };
+      el('ring').style.setProperty('--p', st.soc);
       if (!started) {
-        started = true; requestAnimationFrame(frame);
-        el('hero').addEventListener('mousemove', e => { reed.x = e.clientX - el('hero').getBoundingClientRect().left; reed.over = true; });
-        el('hero').addEventListener('mouseleave', () => reed.over = false);
+        started = true; setup(); requestAnimationFrame(frame);
+        const cv = el('heroCv');
+        cv.addEventListener('webglcontextlost', e => { e.preventDefault(); gl = null; });        // драйвер перезапустился
+        cv.addEventListener('webglcontextrestored', setup);
       }
     },
   };

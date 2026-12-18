@@ -32,13 +32,17 @@ function applyTheme(id, animate) {
     '--accent': t.accent, '--accent-rgb': rgb(t.accent), '--done': t.done, '--done-rgb': rgb(t.done),
     '--late': t.late, '--late-rgb': rgb(t.late), '--warn': t.warn, '--warn-rgb': rgb(t.warn), '--recv': t.recv, '--p75': t.p75,
     '--accent-ink': d ? `color-mix(in srgb, ${t.accent} 62%, white)` : t.accent,
-    '--glass': d ? 'rgba(255,255,255,.055)' : 'rgba(255,255,255,.62)',
-    '--surface': d ? 'rgba(255,255,255,.04)' : 'rgba(255,255,255,.55)',
+    '--glass': d ? 'rgba(255,255,255,.05)' : 'rgba(255,255,255,.42)',
+    '--glass-hi': d ? 'rgba(255,255,255,.115)' : 'rgba(255,255,255,.72)', '--glass-lo': d ? 'rgba(255,255,255,.03)' : 'rgba(255,255,255,.34)',
+    '--rim': d ? 'rgba(255,255,255,.42)' : 'rgba(255,255,255,1)', '--rim-lo': d ? 'rgba(255,255,255,.09)' : 'rgba(255,255,255,.6)',
+    '--rim-2': d ? 'rgba(255,255,255,.24)' : `rgba(${t.ink},.16)`, '--rim-hot': d ? 'rgba(255,255,255,.6)' : `rgba(${rgb(t.accent)},.7)`,
+    '--dent': d ? 'rgba(0,0,0,.28)' : `rgba(${t.ink},.1)`,
+    '--surface': d ? 'rgba(0,0,0,.13)' : 'rgba(255,255,255,.4)',
     '--surface-hover': `rgba(${shade},${d ? .08 : .06})`,
     '--edge': `rgba(${shade},${d ? .12 : .13})`, '--edge-soft': `rgba(${shade},${d ? .07 : .08})`,
     '--well': `rgba(${shade},${d ? .06 : .07})`, '--field': d ? 'rgba(0,0,0,.22)' : 'rgba(255,255,255,.7)',
     '--shine': d ? 'rgba(255,255,255,.06)' : 'rgba(255,255,255,.9)', '--drop': d ? 'rgba(0,0,0,.6)' : `rgba(${t.ink},.18)`,
-    '--muted': `rgba(${t.ink},${d ? .62 : .66})`, '--faint': `rgba(${t.ink},${d ? .4 : .45})`,
+    '--muted': `rgba(${t.ink},${d ? .76 : .76})`, '--faint': `rgba(${t.ink},${d ? .56 : .58})`,
   };
   for (const k in set) s.setProperty(k, set[k]);
   if (window.applyOutColor) applyOutColor();   // цвет «выхода» на графиках, см. charts.js

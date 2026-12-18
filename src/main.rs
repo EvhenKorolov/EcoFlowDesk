@@ -54,6 +54,8 @@ pub enum Cmd {
     Minimize,
     Quit,
     OnTop,
+    /// сменилась прозрачность или тема
+    Glass,
     Compact,
     Drag,
     Resize(String),
@@ -136,7 +138,6 @@ struct Main {
 impl Main {
     fn new(events: &EventLoop<Cmd>, app: Arc<App>, hidden: bool, debug: bool) -> Result<Self, Box<dyn std::error::Error>> {
         let cfg = app.cfg();
-        let bg = app.palette().bg;
         let icon = Icon::from_resource(1, None).ok();
         let window = WindowBuilder::new()
             .with_title(TITLE)
@@ -145,7 +146,8 @@ impl Main {
             .with_undecorated_shadow(true) // тень, скруглённые углы и края, за которые тянут размер
             .with_maximizable(false)
             .with_always_on_top(cfg.on_top)
-            .with_background_color((bg.0, bg.1, bg.2, 255))
+            .with_transparent(true)
+            .with_no_redirection_bitmap(true) // иначе под страницей лежит белая заливка окна
             .with_window_icon(icon.clone())
             .with_taskbar_icon(icon)
             .with_inner_size(LogicalSize::new(FULL.0, FULL.1))
@@ -154,11 +156,12 @@ impl Main {
             window.set_outer_position(PhysicalPosition::new(x, y));
         }
         fit(&window, cfg.compact, cfg.w.zip(cfg.h));
+        glass(&window, &app);
 
         let mut web = WebContext::new(Some(win::local_dir().join("WebView2")));
         let (api, loaded) = (app.clone(), app.clone());
         let view = WebViewBuilder::new_with_web_context(&mut web)
-            .with_background_color((bg.0, bg.1, bg.2, 255))
+            .with_transparent(true)
             .with_custom_protocol("app".into(), move |_, r| serve(&api, r))
             .with_url(URL)
             .with_navigation_handler(|u| u.starts_with(URL))
@@ -195,6 +198,7 @@ impl Main {
             Cmd::Hide => self.hide(),
             Cmd::Minimize => self.window.set_minimized(true),
             Cmd::OnTop => self.window.set_always_on_top(self.app.cfg().on_top),
+            Cmd::Glass => glass(&self.window, &self.app),
             Cmd::Compact => {
                 let c = self.app.cfg();
                 fit(&self.window, c.compact, c.w.zip(c.h));
@@ -261,6 +265,12 @@ impl Main {
         self.tray = None; // значок исчезает сразу, а не после наведения мыши
         log::info!("выход");
     }
+}
+
+/// Размытый рабочий стол позади окна. Оттенок из темы виден, если Windows отключила прозрачность.
+fn glass(w: &Window, app: &App) {
+    let bg = app.palette().bg;
+    win::set_blur(w.hwnd() as _, app.cfg().glass > 0, (bg.0, bg.1, bg.2));
 }
 
 /// Размер окна: сохранённый или под весь дашборд, но не больше экрана.

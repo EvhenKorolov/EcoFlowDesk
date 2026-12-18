@@ -68,6 +68,10 @@ pub struct Config {
     pub w: Option<f64>,
     pub h: Option<f64>,
     pub theme: String,
+    /// прозрачность окна, 0–100; 0 — непрозрачное
+    pub glass: u8,
+    /// анимация заряда: orb или tube
+    pub charge: String,
     pub show: BTreeMap<String, bool>,
     pub collapsed: BTreeMap<String, bool>,
     pub range: u32,
@@ -92,6 +96,8 @@ impl Default for Config {
             w: None,
             h: None,
             theme: "dark".into(),
+            glass: 55,
+            charge: "orb".into(),
             show: BTreeMap::new(),
             collapsed: BTreeMap::new(),
             range: 6,
