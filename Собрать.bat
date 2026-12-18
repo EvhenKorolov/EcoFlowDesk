@@ -1,13 +1,13 @@
 @echo off
-rem Builds EcoFlowDesk.exe (Python + pywebview). Build files go to %LOCALAPPDATA%\ecoflowdesk-build, outside OneDrive.
+rem Builds EcoFlowDesk.exe. Needs Rust (https://rustup.rs). Build files go to %LOCALAPPDATA%\ecoflowdesk-target, outside OneDrive.
 cd /d "%~dp0"
-set B=%LOCALAPPDATA%\ecoflowdesk-build
-if not exist "%B%\venv\Scripts\python.exe" python -m venv "%B%\venv" || (pause & exit /b 1)
-"%B%\venv\Scripts\python" -m pip install -q -r requirements.txt pyinstaller || (pause & exit /b 1)
-"%B%\venv\Scripts\pyinstaller" --noconfirm --clean --onefile --windowed --name EcoFlowDesk ^
-  --icon icon.ico --add-data "ui;ui" --add-data "icon.ico;." --hidden-import pystray._win32 ^
-  --workpath "%B%\work" --specpath "%B%" --distpath "%B%\dist" app.py || (pause & exit /b 1)
-copy /y "%B%\dist\EcoFlowDesk.exe" "%~dp0EcoFlowDesk.exe" >nul
-echo.
+set CARGO_TARGET_DIR=%LOCALAPPDATA%\ecoflowdesk-target
+rem Keep the user folder name out of the exe
+set RUSTFLAGS=--remap-path-prefix=%USERPROFILE%=~
+cargo build --release || (pause & exit /b 1)
+rem A running copy locks its exe, but it can be renamed
+if exist EcoFlowDesk.old.exe del /q EcoFlowDesk.old.exe 2>nul
+if exist EcoFlowDesk.exe ren EcoFlowDesk.exe EcoFlowDesk.old.exe
+copy /y "%CARGO_TARGET_DIR%\release\EcoFlowDesk.exe" "%~dp0EcoFlowDesk.exe" >nul || (echo Close EcoFlow Desk and try again & pause & exit /b 1)
 echo Done: %~dp0EcoFlowDesk.exe
 pause

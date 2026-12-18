@@ -93,15 +93,17 @@ body.compact .nodata { padding: 16px 14px; } body.compact .nodata p { font-size:
 .h { margin: 0 0 12px; font-size: 10.5px; font-weight: 650; letter-spacing: .7px; text-transform: uppercase; color: var(--muted);
   display: flex; align-items: center; gap: 8px; }
 .h .grow { flex: 1; }
+.h::before { content: ""; width: 3px; height: 12px; border-radius: 2px; background: var(--c, var(--accent)); flex: none; transition: opacity .15s; }
+.panel[data-sec] > .h:hover::before { opacity: 0; }          /* на месте метки появляется ручка для перетаскивания */
 .h .tag { text-transform: none; letter-spacing: 0; font-weight: 600; color: var(--faint); }
 /* сворачиваемые разделы */
-.panel[data-sec] > .h { cursor: pointer; border-radius: 6px; margin: -4px -6px 8px; padding: 4px 6px; }
+.panel[data-sec] > .h { position: relative; cursor: pointer; border-radius: 6px; margin: -4px -6px 8px; padding: 4px 6px; }
 .panel[data-sec] > .h:hover { background: var(--surface-hover); }
 .h .chev { width: 14px; height: 14px; flex: none; color: var(--faint); transition: transform .18s; }
 .panel.collapsed > .h { margin-bottom: -4px; }
 .panel.collapsed > .h .chev { transform: rotate(-90deg); }
 .panel.collapsed > .body { display: none; }
-.h .grip { width: 10px; height: 14px; flex: none; margin-left: -2px; color: var(--faint); opacity: 0; cursor: grab; transition: opacity .15s; }
+.h .grip { width: 10px; height: 14px; position: absolute; left: 3px; color: var(--faint); opacity: 0; cursor: grab; transition: opacity .15s; }
 .panel[data-sec] > .h:hover .grip { opacity: .9; }
 .panel.dragging { position: fixed !important; z-index: 50; pointer-events: none; margin: 0; background: color-mix(in srgb, var(--bg) 94%, transparent) !important; backdrop-filter: blur(14px);
   box-shadow: 0 18px 40px var(--drop), 0 0 0 1px rgba(var(--accent-rgb), .45); transform: scale(1.02); transition: transform .15s, box-shadow .15s; }
@@ -164,7 +166,10 @@ body.compact .flow { display: none; }
 
 /* ===== плитки ===== */
 .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); gap: 8px; }
-.kpi { padding: 10px 12px; min-width: 0; }
+.kpi { padding: 10px 12px; min-width: 0; overflow: hidden; }
+.kpi > * { position: relative; }
+.kpi .spark { position: absolute; left: 0; right: 0; bottom: 0; width: 100%; height: 26px; opacity: .3; pointer-events: none; }
+.kpi[data-show=k_vin] .spark { height: 16px; }
 .kpi .lbl { font-size: 11.5px; color: var(--muted); display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 .kpi .lbl i { width: 7px; height: 7px; border-radius: 2px; display: inline-block; flex: none; }
 .kpi .val { margin-top: 4px; font-size: 21px; font-weight: 700; letter-spacing: -.3px; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -180,8 +185,10 @@ body.compact .flow { display: none; }
 .row { display: grid; grid-template-columns: 92px 1fr 62px; align-items: center; gap: 10px; }
 .row .name { font-size: 12.5px; text-align: right; white-space: nowrap; }
 .row .name.off { color: var(--faint); }
-.row .meter { position: relative; height: 12px; border-radius: 3px; background: var(--well); overflow: hidden; }
-.row .meter span { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3px; width: 0; transition: width .8s cubic-bezier(.3,1,.4,1); }
+/* шкала из штрихов */
+.row .meter { position: relative; height: 13px; overflow: hidden; --cut: repeating-linear-gradient(90deg, #000 0 3px, transparent 3px 6px);
+  background: color-mix(in srgb, var(--text) 13%, transparent); -webkit-mask: var(--cut); mask: var(--cut); }
+.row .meter span { position: absolute; left: 0; top: 0; bottom: 0; width: 0; transition: width .8s cubic-bezier(.3,1,.4,1); }
 .row .w { font-size: 12.5px; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .row .w small { color: var(--muted); font-weight: 500; margin-left: 2px; }
 .row .note { grid-column: 2 / 4; margin-top: -5px; font-size: 11px; color: var(--faint); }
@@ -223,9 +230,13 @@ body.compact .flow { display: none; }
 .ev { display: flex; align-items: center; gap: 8px; font-size: 12px; padding: 4px 8px; border-radius: 7px; background: var(--surface); font-variant-numeric: tabular-nums; }
 .ev span { margin-left: auto; color: var(--muted); } .ev.muted { color: var(--faint); }
 .chart.tall { height: 130px; }
-.load { display: grid; grid-template-columns: 120px 1fr; gap: 14px; align-items: center; }
-.load svg { width: 120px; height: 120px; display: block; }
-.load .big { fill: var(--text); font-size: 22px; font-weight: 700; } .load .small { fill: var(--muted); font-size: 10px; }
+.load { display: grid; grid-template-columns: 148px 1fr; gap: 14px; align-items: center; }
+.load svg { width: 148px; height: 148px; display: block; overflow: visible; }
+.load .seg-a { fill: none; stroke-linecap: round; stroke-width: 15; transition: stroke-width .2s, opacity .2s, filter .2s; cursor: default; }
+.load .seg-i { fill: rgba(0,0,0,.62); pointer-events: none; transition: opacity .2s; }
+.load .big { fill: var(--text); font-size: 24px; font-weight: 700; } .load .small { fill: var(--muted); font-size: 10px; }
+.load .picked .seg-a:not(.cur) { opacity: .28; filter: grayscale(1); } .load .picked .seg-i:not(.cur) { opacity: .25; } .load .seg-a.cur { stroke-width: 20; }
+.lg[data-i] { border-radius: 6px; margin: 0 -6px; padding: 3px 6px !important; } .lg.cur { background: var(--surface-hover); }
 .lg { display: grid; grid-template-columns: 10px 1fr auto 34px; gap: 2px 8px; align-items: center; font-size: 12px; padding: 3px 0; }
 .lg b { font-variant-numeric: tabular-nums; font-weight: 650; } .lg b small { color: var(--muted); font-weight: 500; font-size: 10.5px; margin-left: 2px; }
 .lg em { font-style: normal; color: var(--muted); text-align: right; font-size: 11px; }
@@ -238,6 +249,16 @@ body.compact .flow { display: none; }
 .stat span { display: block; color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stat b { display: block; margin-top: 2px; font-size: 14.5px; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .stat b small { color: var(--muted); font-weight: 500; font-size: 11px; margin-left: 2px; }
+
+.cells { margin-top: 10px; }
+.cells .bars { display: flex; align-items: flex-end; gap: 4px; height: 54px; }
+.cells .bars i { flex: 1; min-width: 0; border-radius: 4px; background: color-mix(in srgb, var(--done) 45%, transparent); transition: height .6s; }
+.cells .bars i:hover { filter: brightness(1.3); }
+.cells .bars .hi { background: var(--done); } .cells .bars .lo { background: var(--warn); }
+.cells .cap { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 7px; font-size: 11.5px; color: var(--muted); }
+.cells .cap b { color: var(--text); font-weight: 650; } .cells .cap .bad b { color: var(--late); }
+.top-edge { position: fixed; z-index: 60; top: 0; left: 0; right: 0; height: 4px; cursor: ns-resize; }
+.top-edge i { position: absolute; top: 0; width: 10px; height: 6px; } .top-edge .l { left: 0; cursor: nwse-resize; } .top-edge .r { right: 0; cursor: nesw-resize; }
 
 .foot { display: flex; align-items: center; gap: 8px; color: var(--faint); font-size: 11px; padding: 0 4px; }
 .foot .grow { flex: 1; }
@@ -334,16 +355,17 @@ body.compact .mini-io { display: flex; }
 <svg width="0" height="0" style="position:absolute"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1">
   <stop offset="0" style="stop-color:var(--accent)"/><stop offset="1" style="stop-color:var(--done)"/></linearGradient></defs></svg>
 
+<div class="top-edge" data-d="n"><i class="l" data-d="nw"></i><i class="r" data-d="ne"></i></div>
 <header class="titlebar">
-  <svg class="tb-logo pywebview-drag-region" viewBox="0 0 24 24" aria-hidden="true">
+  <svg class="tb-logo drag" viewBox="0 0 24 24" aria-hidden="true">
     <rect x="1" y="1" width="22" height="22" rx="6" fill="url(#lg)"/>
     <path d="M13.2 4.5 7.4 13.1h4.1l-1 6.4 5.9-8.7h-4.1z" fill="#0d1220"/>
   </svg>
-  <div class="tb-title pywebview-drag-region" id="tbTitle">EcoFlow</div>
+  <div class="tb-title drag" id="tbTitle">EcoFlow</div>
   <button class="dev-btn hidden" id="devBtn" title="Выбрать станцию" aria-haspopup="listbox" aria-expanded="false"><span id="devName"></span><svg viewBox="0 0 10 6" aria-hidden="true"><path d="m1 1 4 4 4-4"/></svg></button>
   <div class="dot connecting" id="dot" title=""></div>
-  <div class="tb-unit pywebview-drag-region" id="tbUnit"></div>
-  <div class="tb-drag pywebview-drag-region"></div>
+  <div class="tb-unit drag" id="tbUnit"></div>
+  <div class="tb-drag drag"></div>
   <div class="tb-btns">
     <button id="bSettings" title="Настройки" class="full-only">&#xE713;</button>
     <button id="bPin" title="Поверх всех окон">&#xE718;</button>
@@ -407,15 +429,15 @@ body.compact .mini-io { display: flex; }
       <div class="glass kpi" data-show="k_temp"><div class="lbl"><i style="background:var(--p75)"></i>Батарея</div><div class="val" id="kTemp">—</div></div>
     </div>
 
-    <div class="glass panel full-only" data-show="p_ports" data-sec="p_ports">
-      <div class="h"><svg class="grip" viewBox="0 0 10 14"><g fill="currentColor"><circle cx="3" cy="3" r="1.2"/><circle cx="7" cy="3" r="1.2"/><circle cx="3" cy="7" r="1.2"/><circle cx="7" cy="7" r="1.2"/><circle cx="3" cy="11" r="1.2"/><circle cx="7" cy="11" r="1.2"/></g></svg><svg class="chev" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>Входы и выходы<span class="grow"></span><span class="tag" id="acState"></span></div>
+    <div class="glass panel full-only" data-show="p_ports" data-sec="p_ports" style="--c:var(--accent)">
+      <div class="h">Входы и выходы<span class="grow"></span><span class="tag" id="acState"></span></div>
       <div class="body">
         <div class="rows" id="rows"></div>
       </div>
     </div>
 
-    <div class="glass panel full-only" data-show="p_chart" data-sec="p_chart">
-      <div class="h"><svg class="grip" viewBox="0 0 10 14"><g fill="currentColor"><circle cx="3" cy="3" r="1.2"/><circle cx="7" cy="3" r="1.2"/><circle cx="3" cy="7" r="1.2"/><circle cx="7" cy="7" r="1.2"/><circle cx="3" cy="11" r="1.2"/><circle cx="7" cy="11" r="1.2"/></g></svg><svg class="chev" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>Мощность<span class="grow"></span><span class="tag" id="chartSpan"></span><span class="seg" data-range><button type="button" data-h="1">1 ч</button><button type="button" data-h="6">6 ч</button><button type="button" data-h="24">24 ч</button></span></div>
+    <div class="glass panel full-only" data-show="p_chart" data-sec="p_chart" style="--c:var(--done)">
+      <div class="h">Мощность<span class="grow"></span><span class="tag" id="chartSpan"></span><span class="seg" data-range><button type="button" data-h="1">1 ч</button><button type="button" data-h="6">6 ч</button><button type="button" data-h="24">24 ч</button></span></div>
       <div class="body">
         <div class="chart" id="chart"><div class="empty">Накапливаю данные…</div></div>
         <div class="legend">
@@ -426,16 +448,16 @@ body.compact .mini-io { display: flex; }
       </div>
     </div>
 
-    <div class="glass panel full-only" data-show="p_soc" data-sec="p_soc">
-      <div class="h"><svg class="grip" viewBox="0 0 10 14"><g fill="currentColor"><circle cx="3" cy="3" r="1.2"/><circle cx="7" cy="3" r="1.2"/><circle cx="3" cy="7" r="1.2"/><circle cx="7" cy="7" r="1.2"/><circle cx="3" cy="11" r="1.2"/><circle cx="7" cy="11" r="1.2"/></g></svg><svg class="chev" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>Заряд и прогноз<span class="grow"></span><span class="seg" data-range><button type="button" data-h="1">1 ч</button><button type="button" data-h="6">6 ч</button><button type="button" data-h="24">24 ч</button></span></div>
+    <div class="glass panel full-only" data-show="p_soc" data-sec="p_soc" style="--c:var(--done)">
+      <div class="h">Заряд и прогноз<span class="grow"></span><span class="seg" data-range><button type="button" data-h="1">1 ч</button><button type="button" data-h="6">6 ч</button><button type="button" data-h="24">24 ч</button></span></div>
       <div class="body">
         <div class="info" id="socInfo"></div>
         <div class="chart" id="chSoc"><div class="empty">Накапливаю данные…</div></div>
       </div>
     </div>
 
-    <div class="glass panel full-only" data-show="p_grid" data-sec="p_grid">
-      <div class="h"><svg class="grip" viewBox="0 0 10 14"><g fill="currentColor"><circle cx="3" cy="3" r="1.2"/><circle cx="7" cy="3" r="1.2"/><circle cx="3" cy="7" r="1.2"/><circle cx="7" cy="7" r="1.2"/><circle cx="3" cy="11" r="1.2"/><circle cx="7" cy="11" r="1.2"/></g></svg><svg class="chev" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>Сеть за сутки<span class="grow"></span><span class="tag">отключения света</span></div>
+    <div class="glass panel full-only" data-show="p_grid" data-sec="p_grid" style="--c:var(--recv)">
+      <div class="h">Сеть за сутки<span class="grow"></span><span class="tag">отключения света</span></div>
       <div class="body">
         <div class="gridbar" id="chGrid"><div class="empty">Накапливаю данные…</div></div>
         <div class="stats four" id="gridStats"></div>
@@ -443,8 +465,8 @@ body.compact .mini-io { display: flex; }
       </div>
     </div>
 
-    <div class="glass panel full-only" data-show="p_energy" data-sec="p_energy">
-      <div class="h"><svg class="grip" viewBox="0 0 10 14"><g fill="currentColor"><circle cx="3" cy="3" r="1.2"/><circle cx="7" cy="3" r="1.2"/><circle cx="3" cy="7" r="1.2"/><circle cx="7" cy="7" r="1.2"/><circle cx="3" cy="11" r="1.2"/><circle cx="7" cy="11" r="1.2"/></g></svg><svg class="chev" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>Энергия по часам<span class="grow"></span><span class="tag">за 24 ч · Вт·ч</span></div>
+    <div class="glass panel full-only" data-show="p_energy" data-sec="p_energy" style="--c:var(--warn)">
+      <div class="h">Энергия по часам<span class="grow"></span><span class="tag">за 24 ч · Вт·ч</span></div>
       <div class="body">
         <div class="chart tall" id="chEnergy"><div class="empty">Накапливаю данные…</div></div>
         <div class="legend">
@@ -456,22 +478,23 @@ body.compact .mini-io { display: flex; }
       </div>
     </div>
 
-    <div class="glass panel full-only" data-show="p_load" data-sec="p_load">
-      <div class="h"><svg class="grip" viewBox="0 0 10 14"><g fill="currentColor"><circle cx="3" cy="3" r="1.2"/><circle cx="7" cy="3" r="1.2"/><circle cx="3" cy="7" r="1.2"/><circle cx="7" cy="7" r="1.2"/><circle cx="3" cy="11" r="1.2"/><circle cx="7" cy="11" r="1.2"/></g></svg><svg class="chev" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>Нагрузка<span class="grow"></span><span class="tag">сейчас · ср. за период</span></div>
+    <div class="glass panel full-only" data-show="p_load" data-sec="p_load" style="--c:var(--out)">
+      <div class="h">Куда уходит энергия<span class="grow"></span><span class="seg" id="loadSeg"><button type="button" data-m="now">сейчас</button><button type="button" data-m="day">24 ч</button></span></div>
       <div class="body">
         <div class="load"><div id="chLoad"></div><div id="loadLegend"></div></div>
       </div>
     </div>
 
-    <div class="glass panel full-only" data-show="p_battery" data-sec="p_battery">
-      <div class="h"><svg class="grip" viewBox="0 0 10 14"><g fill="currentColor"><circle cx="3" cy="3" r="1.2"/><circle cx="7" cy="3" r="1.2"/><circle cx="3" cy="7" r="1.2"/><circle cx="7" cy="7" r="1.2"/><circle cx="3" cy="11" r="1.2"/><circle cx="7" cy="11" r="1.2"/></g></svg><svg class="chev" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>Батарея<span class="grow"></span><span class="tag" id="batTag"></span></div>
+    <div class="glass panel full-only" data-show="p_battery" data-sec="p_battery" style="--c:var(--done)">
+      <div class="h">Батарея<span class="grow"></span><span class="tag" id="batTag"></span></div>
       <div class="body">
         <div class="stats" id="stats"></div>
+        <div class="cells" id="cells"></div>
       </div>
     </div>
 
-    <div class="glass panel full-only" data-show="p_temp" data-sec="p_temp">
-      <div class="h"><svg class="grip" viewBox="0 0 10 14"><g fill="currentColor"><circle cx="3" cy="3" r="1.2"/><circle cx="7" cy="3" r="1.2"/><circle cx="3" cy="7" r="1.2"/><circle cx="7" cy="7" r="1.2"/><circle cx="3" cy="11" r="1.2"/><circle cx="7" cy="11" r="1.2"/></g></svg><svg class="chev" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>Температуры<span class="grow"></span><span class="seg" data-range><button type="button" data-h="1">1 ч</button><button type="button" data-h="6">6 ч</button><button type="button" data-h="24">24 ч</button></span></div>
+    <div class="glass panel full-only" data-show="p_temp" data-sec="p_temp" style="--c:var(--p75)">
+      <div class="h">Температуры<span class="grow"></span><span class="seg" data-range><button type="button" data-h="1">1 ч</button><button type="button" data-h="6">6 ч</button><button type="button" data-h="24">24 ч</button></span></div>
       <div class="body">
         <div class="info" id="tempInfo"></div>
         <div class="chart" id="chTemp" style="height:110px"><div class="empty">Накапливаю данные…</div></div>
@@ -533,12 +556,12 @@ let api = null, cfg = {}, live = [], lastState = null, hist = [], histRev = null
 const SHOW_GROUPS = [
   { title: 'Главный блок', items: [['hero_eta', 'Время до полной / до разряда'], ['hero_energy', 'Запас энергии, Вт·ч'], ['hero_flow', 'Поток энергии']] },
   { title: 'Плитки', items: [['k_in', 'Вход, Вт'], ['k_out', 'Выход, Вт'], ['k_vin', 'Напряжение сети'], ['k_hz', 'Частота сети (под напряжением)'], ['k_sun', 'Солнце, Вт'], ['k_vout', 'Напряжение выхода AC'], ['k_temp', 'Температура батареи']] },
-  { title: 'Блоки', items: [['p_ports', 'Входы и выходы'], ['p_chart', 'График мощности'], ['p_soc', 'Заряд и прогноз'], ['p_grid', 'Сеть за сутки'], ['p_energy', 'Энергия по часам'], ['p_load', 'Нагрузка'], ['p_battery', 'Батарея'], ['p_temp', 'Температуры']] },
+  { title: 'Блоки', items: [['p_ports', 'Входы и выходы'], ['p_chart', 'График мощности'], ['p_soc', 'Заряд и прогноз'], ['p_grid', 'Сеть за сутки'], ['p_energy', 'Энергия по часам'], ['p_load', 'Куда уходит энергия'], ['p_battery', 'Батарея'], ['p_temp', 'Температуры']] },
   { title: 'Входы и выходы', items: [['r_acin', 'AC вход'], ['r_solar', 'Солнце'], ['r_acout', 'AC выход'], ['r_usba', 'USB-A'], ['r_usbc', 'USB-C'], ['r_car', '12 В авто']] },
-  { title: 'Батарея', items: [['b_v', 'Напряжение'], ['b_a', 'Ток'], ['b_cells', 'Ячейки'], ['b_temp', 'Темп. батареи'], ['b_tinv', 'Темп. инвертора'], ['b_tmppt', 'Темп. MPPT'], ['b_cycles', 'Циклы'], ['b_cap', 'Ёмкость'], ['b_acchg', 'Лимит AC-заряда'], ['b_soh', 'Здоровье (SOH)']] },
+  { title: 'Батарея', items: [['b_v', 'Напряжение'], ['b_a', 'Ток'], ['b_fine', 'Точный заряд'], ['b_cells', 'Напряжение ячеек'], ['b_cap', 'Ёмкость'], ['b_soh', 'Здоровье (SOH)'], ['b_cycles', 'Циклы'], ['b_life', 'Энергия за всё время'], ['b_lim', 'Пределы заряда'], ['b_acchg', 'Лимит AC-заряда'], ['b_temp', 'Темп. батареи'], ['b_mos', 'Темп. ключей батареи'], ['b_tinv', 'Темп. инвертора'], ['b_tmppt', 'Темп. MPPT'], ['b_fan', 'Вентилятор']] },
   { title: 'Мини-виджет', items: [['m_eta', 'Время'], ['m_in', 'Вход'], ['m_out', 'Выход'], ['m_vin', 'Напряжение сети'], ['m_hz', 'Частота сети']] },
 ];
-const SHOW_DEFAULT_OFF = ['k_vout', 'k_temp', 'm_hz'];
+const SHOW_DEFAULT_OFF = ['k_vout', 'k_temp', 'm_hz', 'b_mos', 'b_fan'];
 const shown = id => (cfg.show && id in cfg.show) ? cfg.show[id] : !SHOW_DEFAULT_OFF.includes(id);
 function applyShow() {
   const compact = document.body.classList.contains('compact');
@@ -603,9 +626,11 @@ function buildBarPane() {
     <div class="sub-h">Оповещения</div>
     <div class="checks" style="grid-template-columns:1fr">
       ${sw('notify.grid', 'Сообщать, когда пропадает и появляется сеть', (cfg.notify || {}).grid !== false)}
+      ${sw('notify.low', 'Когда батарея садится: меньше 20%', (cfg.notify || {}).low !== false)}
+      ${sw('notify.full', 'Когда станция полностью зарядилась', !!(cfg.notify || {}).full)}
       ${sw('notify.sound', 'Со звуком', (cfg.notify || {}).sound !== false)}
     </div>
-    <p class="hint">Пример: <button type="button" class="link" id="ntOff">свет отключили</button> · <button type="button" class="link" id="ntOn">свет появился</button></p>`;
+    <p class="hint">Пример: ${[['off', 'свет отключили'], ['on', 'свет появился'], ['low', 'батарея садится'], ['full', 'заряжена']].map(([k, n]) => `<button type="button" class="link" data-nt="${k}">${n}</button>`).join(' · ')}<br>Несколько оповещений складываются стопкой: наведите мышь — раскроются, смахните вправо — закроются.</p>`;
   $('barPane').querySelectorAll('input[data-k]').forEach(inp => inp.onchange = () => {
     const k = inp.dataset.k;
     if (k.startsWith('strip.')) { cfg.strip[k.slice(6)] = inp.checked; api.save_prefs({ strip: { [k.slice(6)]: inp.checked } }); }
@@ -620,8 +645,7 @@ function buildBarPane() {
   });
   buildStripDevices();
   $('stripReset').onclick = () => api.save_prefs({ strip: { reset_pos: true } });
-  $('ntOff').onclick = () => api.test_notify('off');
-  $('ntOn').onclick = () => api.test_notify('on');
+  $('barPane').querySelectorAll('[data-nt]').forEach(b => b.onclick = () => api.test_notify(b.dataset.nt));
 }
 
 function buildThemes() {
@@ -632,7 +656,7 @@ function buildThemes() {
   $('themesDark').innerHTML = THEMES.filter(t => t.dark).map(card).join('');
   $('themesLight').innerHTML = THEMES.filter(t => !t.dark).map(card).join('');
   document.querySelectorAll('.theme').forEach(b => b.onclick = () => {
-    cfg.theme = b.dataset.theme; applyTheme(cfg.theme, true); api.save_prefs({ theme: cfg.theme }); api.set_palette(themeById(cfg.theme));
+    cfg.theme = b.dataset.theme; applyTheme(cfg.theme, true); api.save_prefs({ theme: cfg.theme });
     document.querySelectorAll('.theme').forEach(x => x.classList.toggle('active', x === b));
     if (lastState) render(lastState);
   });
@@ -657,6 +681,7 @@ function ago(s) {
   if (s < 86400) return `${Math.round(s / 3600)} ч назад`;
   return `${Math.round(s / 86400)} д назад`;
 }
+const amps = a => unit(a, 'А', a != null && Math.abs(a) < 1 ? 2 : 1);
 const socColor = s => s == null ? 'var(--faint)' : s < 15 ? 'var(--late)' : s < 35 ? 'var(--warn)' : 'var(--done)';
 const gridV = v => v.ac_in && v.ac_in.v > 20 ? v.ac_in.v : 0;    // ниже 20 В — сети нет
 
@@ -667,6 +692,7 @@ const ICON = {
   idle: '<svg viewBox="0 0 16 16"><rect x="4" y="3" width="3" height="10" rx="1"/><rect x="9" y="3" width="3" height="10" rx="1"/></svg>',
 };
 const MODE = { charging: 'Заряжается', discharging: 'Разряжается', full: 'Заряжена', idle: 'Ожидание' };
+const onGrid = v => v.mode === 'idle' && gridV(v) > 0 && v.w_out > 2;      // нагрузка питается от сети, батарея не тратится
 
 /* ---------- выбор станции ---------- */
 const DEV_STATE = { online: 'на связи', connecting: 'подключение…', offline: 'не в сети', error: 'ошибка' };
@@ -715,6 +741,7 @@ function render(st) {
   const v = st.view, banner = $('banner');
   if (st.status === 'error') { banner.textContent = `Не удалось подключиться: ${st.error || 'неизвестная ошибка'}`; banner.classList.remove('hidden'); }
   else if (st.status === 'offline') { banner.textContent = `${st.name || 'Станция'} не присылает данные. Проверьте, что она включена и подключена к Wi-Fi. Показаны последние полученные значения.`; banner.classList.remove('hidden'); }
+  else if (v && v.errors.length) { banner.textContent = `Станция сообщает об ошибке: ${v.errors.map(([n, c]) => `${n} — код ${c}`).join(', ')}. Расшифровку показывает приложение EcoFlow.`; banner.classList.remove('hidden'); }
   else banner.classList.add('hidden');
 
   const fresh = st.status === 'online';
@@ -739,16 +766,16 @@ function render(st) {
 
   const pill = $('pill');
   if (!fresh) { pill.className = 'pill ' + (st.status === 'connecting' ? 'wait' : 'bad'); pill.textContent = st.status === 'connecting' ? 'Подключение…' : 'Нет связи'; }
-  else { pill.className = 'pill ' + v.mode; pill.innerHTML = ICON[v.mode] + MODE[v.mode]; }
-  const t = fmtMins(v.minutes), lim = v.limits || {};
+  else { pill.className = 'pill ' + v.mode; pill.innerHTML = onGrid(v) ? ICON.charging + 'Питание от сети' : ICON[v.mode] + MODE[v.mode]; }
+  const gv = gridV(v), t = fmtMins(v.minutes), lim = v.limits || {};
   let eta = 'Нагрузки нет', sub = 'вход и выход по нулям';
   if (v.mode === 'charging') { eta = t || 'Идёт зарядка'; sub = t ? `до ${lim.max_soc && lim.max_soc < 100 ? lim.max_soc + '%' : 'полной зарядки'}` : ''; }
   else if (v.mode === 'discharging') { eta = t || 'От батареи'; sub = t ? `работы от батареи${lim.min_soc ? ` (до ${lim.min_soc}%)` : ''}` : ''; }
-  else if (v.mode === 'full') { eta = 'Батарея полная'; sub = v.w_out ? 'питание идёт от сети' : ''; }
+  else if (v.mode === 'full') { eta = 'Батарея полная'; sub = v.w_out > 2 && gv ? 'нагрузка питается от сети' : ''; }
+  else if (onGrid(v)) { eta = 'Батарея в запасе'; sub = 'нагрузка питается от сети'; }
   $('eta').textContent = eta; $('etaSub').textContent = sub;
   $('energy').innerHTML = v.energy_wh != null ? `<b>${nf(v.energy_wh)}</b> из ${nf(v.capacity_wh)} Вт·ч` : '';
 
-  const gv = gridV(v);
   const vinHtml = gv ? unit(gv, 'В') : 'нет сети';
   $('kIn').innerHTML = unit(v.w_in, 'Вт'); $('kOut').innerHTML = unit(v.w_out, 'Вт'); $('kSun').innerHTML = unit(v.solar.w ?? 0, 'Вт');
   $('kVin').innerHTML = vinHtml; $('kVin').classList.toggle('none', !gv);
@@ -779,6 +806,7 @@ function renderCharts(v, force) {
   const key = [histRev, range(), cfg.theme, $('dash').clientWidth, JSON.stringify(cfg.collapsed || {}), JSON.stringify(cfg.show || {})].join('|');
   if (force || !enough || key !== chartsKey) {
     chartsKey = key;
+    for (const [id, k, c] of [['kIn', 'in', '--done'], ['kOut', 'out', '--out'], ['kVin', 'vin', '--recv'], ['kSun', 'sun', '--warn'], ['kTemp', 'tb', '--p75']]) spark($(id).parentNode, pts, k, c);
     if (visible('p_chart')) {
       chartPower($('chart'), pts, enough ? range() : 1);
       const span = pts.length > 1 ? pts[pts.length - 1].t - pts[0].t : 0;
@@ -789,15 +817,18 @@ function renderCharts(v, force) {
     if (visible('p_energy')) chartEnergy($('chEnergy'), $('energyTotals'), hist);
     if (visible('p_temp')) chartTemp($('chTemp'), $('tempInfo'), enough ? pts : []);
   }
-  if (visible('p_load')) chartLoad($('chLoad'), $('loadLegend'), v, pts);
+  if (visible('p_load')) chartLoad($('chLoad'), $('loadLegend'), v, hist);
 }
 
 /* сворачивание разделов и выбор периода */
+const GRIP = '<svg class="grip" viewBox="0 0 10 14"><g fill="currentColor">' + [3, 7, 11].map(y => `<circle cx="3" cy="${y}" r="1.2"/><circle cx="7" cy="${y}" r="1.2"/>`).join('') + '</g></svg>';
+const CHEV = '<svg class="chev" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 function setupSections() {
   applyOrder();
   document.querySelectorAll('.panel[data-sec]').forEach(p => {
     p.classList.toggle('collapsed', !!(cfg.collapsed || {})[p.dataset.sec]);
     const h = p.querySelector('.h');
+    h.insertAdjacentHTML('afterbegin', GRIP); h.insertAdjacentHTML('beforeend', CHEV);
     h.addEventListener('pointerdown', e => { if (e.button === 0 && !e.target.closest('.seg')) startSort(e, p); });
     h.addEventListener('click', e => {
       if (e.target.closest('.seg') || sortJustEnded) return;
@@ -814,6 +845,9 @@ function setupSections() {
     if (lastState) render(lastState);
   }));
   markRange();
+  const seg = $('loadSeg'), mark = () => seg.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.m === chartLoad.mode));
+  seg.querySelectorAll('button').forEach(b => b.onclick = () => { chartLoad.mode = b.dataset.m; chartLoad.sel = null; mark(); if (lastState && lastState.view) renderCharts(lastState.view); });
+  mark();
 }
 /* ---------- перестановка разделов перетаскиванием ---------- */
 let sortJustEnded = false;
@@ -926,16 +960,16 @@ function renderFlow(v, fresh) {
 const note = (...p) => p.filter(([x]) => x != null).map(([x, u, d]) => `${nf(x, d)} ${u}`).join(' · ');
 function renderRows(v) {
   const ac = v.ac_out || {}, gv = gridV(v);
-  $('acState').textContent = [ac.on === 0 ? 'AC выкл.' : ac.on ? 'AC вкл.' : '', ac.xboost ? 'X-Boost' : ''].filter(Boolean).join(' · ');
+  $('acState').textContent = [ac.on === false ? 'AC выкл.' : ac.on ? 'AC вкл.' : '', ac.xboost ? 'X-Boost' : ''].filter(Boolean).join(' · ');
   const vals = [
     { id: 'r_acin', n: 'AC вход', w: v.ac_in.w, c: 'var(--done)', off: !gv,
       note: gv ? ['<b>' + nf(gv) + ' В</b>', note([v.ac_in.w ? v.ac_in.a : 0, 'А', 1], [v.ac_in.hz, 'Гц'])].filter(Boolean).join(' · ') : 'сеть не подключена' },
     { id: 'r_solar', n: 'Солнце', w: v.solar.w, c: 'var(--warn)', note: v.solar.w ? note([v.solar.v, 'В', 1], [v.solar.a, 'А', 1]) : '' },
     'sep',
-    { id: 'r_acout', n: 'AC выход', w: ac.w, c: 'var(--out)', off: ac.on === 0, note: ac.v > 20 ? note([ac.v, 'В'], [ac.a, 'А', 1], [ac.hz, 'Гц']) : '' },
+    { id: 'r_acout', n: 'AC выход', w: ac.w, c: 'var(--out)', off: ac.on === false, note: ac.v > 20 ? note([ac.v, 'В'], [ac.a, 'А', 1], [ac.hz, 'Гц']) : '' },
     { id: 'r_usba', n: 'USB-A', w: v.usb_a, c: 'var(--recv)' },
     { id: 'r_usbc', n: 'USB-C', w: v.usb_c, c: 'var(--recv)' },
-    { id: 'r_car', n: '12 В авто', w: v.car.w, c: 'var(--p75)', off: v.car.on === 0 && !v.car.w },
+    { id: 'r_car', n: '12 В авто', w: v.car.w, c: 'var(--p75)', off: v.car.on === false && !v.car.w },
   ].filter(x => x === 'sep' || shown(x.id));
   while (vals[0] === 'sep') vals.shift();
   while (vals[vals.length - 1] === 'sep') vals.pop();
@@ -949,21 +983,45 @@ function renderRows(v) {
     </div>`).join('') || '<div class="muted small">Все строки скрыты в настройках</div>';
 }
 
+const kwh = wh => wh == null ? '—' : wh >= 10000 ? nf(wh / 1000, 1) : nf(wh / 1000, 2);
 function renderStats(v) {
-  const b = v.battery, tp = v.temps;
+  const b = v.battery, tp = v.temps, lim = v.limits;
   $('batTag').textContent = b.soh != null && shown('b_soh') ? `здоровье ${nf(b.soh)}%` : '';
   const items = [
     ['b_v', 'Напряжение', unit(b.v, 'В', 1)],
-    ['b_a', 'Ток', unit(b.a, 'А', 1)],
-    ['b_cells', 'Ячейки', b.cell_min_v != null ? `${nf(b.cell_min_v, 3)}–${nf(b.cell_max_v, 3)}<small>В</small>` : '—'],
+    ['b_a', b.a > .05 ? 'Ток заряда' : b.a < -.05 ? 'Ток разряда' : 'Ток', amps(b.a)],
+    ['b_fine', 'Точный заряд', unit(v.soc, '%', 2)],
+    ['b_cells', 'Ячейки', b.cells.length ? null : b.cell_min_v != null ? `${nf(b.cell_min_v, 3)}–${nf(b.cell_max_v, 3)}<small>В</small>` : null],
+    ['b_cap', 'Ёмкость', b.remain_mah != null ? `${nf(b.remain_mah / 1000, 1)}<small>/ ${nf((b.full_mah || 0) / 1000, 0)} Ач</small>` : null],
+    ['b_cycles', 'Циклы', b.cycles == null ? null : nf(b.cycles)],
+    ['b_life', 'Заряжено всего', b.life_in == null ? null : `${kwh(b.life_in)}<small>кВт·ч</small>`],
+    ['b_life', 'Отдано всего', b.life_out == null ? null : `${kwh(b.life_out)}<small>кВт·ч</small>`],
+    ['b_lim', lim.reserve != null ? `Пределы · резерв ${nf(lim.reserve)}%` : 'Пределы заряда', lim.max_soc == null ? null : `${nf(lim.min_soc || 0)}–${nf(lim.max_soc)}<small>%</small>`],
+    ['b_acchg', 'Лимит AC-заряда', lim.ac_chg_w == null ? null : unit(lim.ac_chg_w, 'Вт')],
     ['b_temp', 'Темп. батареи', unit(b.temp, '°C')],
+    ['b_mos', 'Темп. ключей', b.mos_temp == null ? null : unit(b.mos_temp, '°C')],
     ['b_tinv', 'Темп. инвертора', unit(tp.inv, '°C')],
-    ['b_tmppt', 'Темп. MPPT', unit(tp.mppt, '°C')],
-    ['b_cycles', 'Циклы', b.cycles == null ? '—' : nf(b.cycles)],
-    ['b_cap', 'Ёмкость', b.remain_mah != null ? `${nf(b.remain_mah / 1000, 1)}<small>/ ${nf((b.full_mah || 0) / 1000, 0)} Ач</small>` : '—'],
-    ['b_acchg', 'Лимит AC-заряда', unit(v.limits.ac_chg_w, 'Вт')],
-  ].filter(([id]) => shown(id));
-  $('stats').innerHTML = items.map(([, k, val]) => `<div class="stat"><span>${k}</span><b>${val}</b></div>`).join('');
+    ['b_tmppt', 'Темп. MPPT', tp.mppt == null ? null : unit(tp.mppt, '°C')],
+    ['b_fan', 'Вентилятор', v.fan == null ? null : v.fan ? `${nf(v.fan)}<small>скорость</small>` : 'стоит'],
+  ].filter(([id, , val]) => val != null && shown(id));               // чего станция не сообщает, того не показываем
+  $('stats').innerHTML = items.map(([, k, val]) => `<div class="stat"><span title="${k}">${k}</span><b>${val}</b></div>`).join('');
+  renderCells(shown('b_cells') ? b.cells : []);
+}
+
+/* Напряжение каждой ячейки: видно, какая отстаёт */
+function renderCells(c) {
+  const box = $('cells');
+  box.classList.toggle('hidden', !c.length);
+  if (!c.length) return;
+  const lo = Math.min(...c), hi = Math.max(...c), gap = Math.round((hi - lo) * 1000), span = Math.max(.02, hi - lo);
+  const word = gap <= 30 ? 'в норме' : gap <= 80 ? 'повышен' : 'большой';
+  if (box.childElementCount !== 2 || box.lastElementChild.childElementCount !== c.length) box.innerHTML = `<div class="cap"><span></span><span></span></div><div class="bars">${'<i></i>'.repeat(c.length)}</div>`;
+  const [l, r] = box.firstElementChild.children;
+  l.innerHTML = `Ячейки <b>${nf(lo, 3)}–${nf(hi, 3)} В</b>`; r.innerHTML = `разброс <b>${gap} мВ</b>, ${word}`; r.classList.toggle('bad', gap > 80);
+  [...box.lastElementChild.children].forEach((el, i) => {
+    el.style.height = `${25 + (c[i] - (lo + hi) / 2 + span / 2) / span * 75}%`;
+    el.className = gap && c[i] === hi ? 'hi' : gap && c[i] === lo ? 'lo' : ''; el.title = `Ячейка ${i + 1}: ${nf(c[i], 3)} В`;
+  });
 }
 
 /* ---------- настройки ---------- */
@@ -1010,19 +1068,26 @@ $('bClose').onclick = () => api.close();
 document.addEventListener('contextmenu', e => e.preventDefault());
 
 /* ---------- цикл ---------- */
+let away = false;
+function appHidden(on) { away = on; Hero.pause(on); if (!on && api) tick(); }      // окно убрано в трей: страница сама об этом не узнаёт
+document.addEventListener('mousedown', e => {
+  if (e.button || !api) return;
+  if (e.target.dataset.d) api.resize(e.target.dataset.d);
+  else if (e.target.closest('.drag')) api.drag();
+});
 async function tick() {
+  if (away) return;
   try {
     const st = await api.get_state();
     if (st.configured && st.sn !== tick.sn) { tick.sn = st.sn; hist = []; histRev = null; }
-    Hero.pause(st.visible === false);
-    if (st.hist_rev !== histRev) { histRev = st.hist_rev; hist = await api.get_history(); }
+    if (st.hist_rev !== histRev) { hist = await api.get_history() || []; histRev = st.hist_rev; }
     render(st);
   } catch (e) { console.error(e); }
 }
 async function init(a) {
   api = a;
   cfg = await api.get_config();
-  applyTheme(cfg.theme); api.set_palette(themeById(cfg.theme));
+  applyTheme(cfg.theme);
   $('bPin').classList.toggle('on', !!cfg.on_top);
   if (cfg.compact) { document.body.classList.add('compact'); $('bCompact').innerHTML = '&#xE740;'; $('bCompact').title = 'Развернуть'; }
   applyShow();
@@ -1030,47 +1095,8 @@ async function init(a) {
   window.addEventListener('resize', () => { clearTimeout(init.rt); init.rt = setTimeout(() => lastState && render(lastState), 150); });
   tick(); setInterval(tick, 2000);
 }
-window.addEventListener('pywebviewready', () => init(window.pywebview.api));
-if (location.search.includes('mock')) init(mockApi());
-
-function mockApi() {
-  const now = Date.now() / 1000, hist = [];
-  let soc = 60;
-  for (let i = 2880; i > 0; i--) {
-    const t = now - i * 30, d = new Date(t * 1000), h = d.getHours() + d.getMinutes() / 60;
-    const grid = !(h >= 6 && h < 10 || h >= 16 && h < 19.5 || h >= 1 && h < 2.5);
-    const sun = h > 7 && h < 18 ? Math.max(0, 160 * Math.sin(Math.PI * (h - 7) / 11)) : 0;
-    const load = 70 + 35 * Math.sin(i / 23) + (h >= 18.5 && h < 22 ? 180 : 0);
-    let win = (grid && soc < 99 ? 700 : 0) + sun; if (grid && soc >= 99) win = load;
-    soc = Math.max(5, Math.min(100, soc + (win - load) * 30 / 3600 / 1024 * 100));
-    hist.push({ t, in: win, out: load, soc, vin: grid ? 228 + Math.random() * 4 : 0, sun, ac: load * .85, usb: load * .12, car: load * .03, tb: 26 + win / 200, ti: 38 + load / 25 + win / 100 });
-  }
-  let mcfg = { email: 'demo@example.com', password: '••••••••', sn: 'R331DEMO0000001', api_host: 'api.ecoflow.com', theme: new URLSearchParams(location.search).get('theme') || 'dark', show: {}, collapsed: {}, range: 6, order: [], notify: { grid: true, sound: true }, strip: { enabled: true, items: ['soc', 'in', 'out', 'vin'], labels: true, locked: false }, close_to_tray: true, start_hidden: false, autostart: false, compact: location.search.includes('compact') };
-  let sel = location.search.includes('second') ? 'D3M1DEMO0000002' : 'R331DEMO0000001';
-  const offline = location.search.includes('offline');
-  const devices = [{ sn: 'R331DEMO0000001', name: 'DELTA 2', shared: false, soc: 64, status: 'online' },
-    { sn: 'D3M1DEMO0000002', name: 'DELTA 3 Max Plus', shared: true, soc: offline ? null : 81, status: offline ? 'offline' : 'online' }];
-  const hist2 = hist.map(p => ({ ...p, in: p.sun, out: p.out * 2, ac: p.ac * 2, soc: 60 + p.soc * .25, vin: 0, hz: 0 }));
-  const view2 = { soc: 81, mode: 'discharging', minutes: 305, energy_wh: 1659, capacity_wh: 2048, w_in: 96, w_out: 342,
-    ac_in: { w: 0, v: 0, a: null, hz: 0 }, ac_out: { w: 308, v: 230, a: 1.3, hz: 50, on: 1, xboost: null }, solar: { w: 96, v: null, a: null },
-    usb_a: 12, usb_c: 22, car: { w: 0, on: 0 }, battery: { v: 52.6, a: -4.7, temp: 26, cell_min_v: 3.288, cell_max_v: 3.291, cycles: null, soh: 100, remain_mah: 32400, full_mah: 40000 },
-    temps: { inv: 37, mppt: null, bat: 26 }, limits: { max_soc: 100, min_soc: 10, ac_chg_w: null } };
-  return {
-    get_config: async () => mcfg,
-    get_history: async () => sel === devices[0].sn ? hist : offline ? [] : hist2,
-    select_device: async sn => { sel = sn; return true; },
-    get_state: async () => sel === devices[1].sn
-      ? { configured: true, ...devices[1], age: offline ? null : 2, devices, hist_rev: sel, view: offline ? null : view2 }
-      : ({ configured: true, status: 'online', age: 2, sn: 'R331DEMO0000001', name: 'DELTA 2', shared: false, devices, hist_rev: sel, view: {
-      soc: 64, mode: 'charging', minutes: 152, energy_wh: 655, capacity_wh: 1024, w_in: 424, w_out: 168,
-      ac_in: { w: 296, v: 228.4, a: 1.3, hz: 50 }, ac_out: { w: 134, v: 229.9, a: .6, hz: 50, on: 1, xboost: 1 },
-      solar: { w: 124, v: 38.4, a: 3.2 }, usb_a: 17, usb_c: 20, car: { w: 0, on: 0 },
-      battery: { v: 52.9, a: 4.8, temp: 29, cell_min_v: 3.301, cell_max_v: 3.307, cycles: 41, soh: 100, remain_mah: 12800, full_mah: 20000 },
-      temps: { inv: 41, mppt: 33, bat: 29 }, limits: { max_soc: 100, min_soc: 5, ac_chg_w: 1200 } } }),
-    save_settings: async () => true, save_prefs: async p => true, set_palette: async () => true, test_notify: async () => true,
-    set_on_top: async v => v, set_compact: async v => v, minimize() {}, close() {},
-  };
-}
+// методы программы: POST /api/<имя>, ответ — JSON
+init(new Proxy({}, { get: (_, name) => arg => fetch('/api/' + name, { method: 'POST', body: JSON.stringify(arg ?? null) }).then(r => r.json()) }));
 </script>
 </body>
 </html>

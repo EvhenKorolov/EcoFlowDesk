@@ -1,4 +1,5 @@
 // Главный блок: кольцо из лучей и световые дорожки позади него. Рисуется на двух canvas.
+// Дорожки видны сквозь рифлёное стекло, под курсором рёбра расправляются.
 // Дорожки — путь энергии: при зарядке свет стекает по стене и выходит к зрителю, при разрядке уходит вверх.
 const Hero = (() => {
   const TAU = Math.PI * 2, TICKS = 100, FRAME = 42;      // ~24 кадра в секунду: виджет висит весь день и не должен греть процессор
@@ -109,6 +110,28 @@ const Hero = (() => {
     c.globalCompositeOperation = 'source-over';
   }
 
+  /* ---------- рифлёное стекло ---------- */
+  const RIB = 13, reed = { x: -1, open: 0, buf: document.createElement('canvas'), rib: null, key: '' };
+  function ribShade(H, px) {                                        // блик слева, тень справа
+    const key = [H, px, pal.light].join();
+    if (reed.key === key) return reed.rib;
+    const r = document.createElement('canvas'); r.width = Math.ceil(RIB * px); r.height = 1;
+    const c = r.getContext('2d'), g = c.createLinearGradient(0, 0, r.width, 0), [a, b] = pal.light ? [.5, .07] : [.07, .15];
+    g.addColorStop(0, `rgba(255,255,255,${a})`); g.addColorStop(.35, 'rgba(255,255,255,0)'); g.addColorStop(.6, 'rgba(0,0,0,0)'); g.addColorStop(1, `rgba(0,0,0,${b})`);
+    c.fillStyle = g; c.fillRect(0, 0, r.width, 1);
+    reed.key = key; return reed.rib = r;
+  }
+  function drawReed(c, W, H, px) {
+    const shade = ribShade(H, px);
+    c.clearRect(0, 0, W, H);
+    for (let x = 0; x < W; x += RIB) {
+      const mid = x + RIB / 2, d = clamp(1 - Math.abs(mid - reed.x) / 64, 0, 1), k = 1 - reed.open * d * d * (3 - 2 * d);
+      const w = RIB * (1 + 1.5 * k), sx = clamp(mid - w / 2, 0, W - w);     // ребро собирает в себя соседние дорожки
+      c.drawImage(reed.buf, sx * px, 0, w * px, H * px, x, 0, RIB, H);
+      if (k > .02) { c.globalAlpha = k; c.drawImage(shade, x, 0, RIB, H); c.globalAlpha = 1; }
+    }
+  }
+
   /* ---------- кольцо ---------- */
   function drawRing(c, S) {
     c.clearRect(0, 0, S, S);
@@ -154,7 +177,10 @@ const Hero = (() => {
     const [c, W, H, px] = fit(el('heroCv')), [rc, S] = fit(el('ringCv'));
     if (!W || !S) return;
     if (size !== W + 'x' + H) { size = W + 'x' + H; buildLanes(W, H); }
-    drawLanes(c, W, H, px); drawRing(rc, S); drawFlow();
+    const b = reed.buf, bw = Math.round(W * px), bh = Math.round(H * px);
+    if (b.width !== bw || b.height !== bh) { b.width = bw; b.height = bh; }
+    const bc = b.getContext('2d'); bc.setTransform(px, 0, 0, px, 0, 0);
+    drawLanes(bc, W, H, px); drawReed(c, W, H, px); drawRing(rc, S); drawFlow();
   }
   function frame(now) {
     const dt = Math.min(.1, (now - last) / 1000);
@@ -163,6 +189,7 @@ const Hero = (() => {
       if (!paused && !document.hidden && el('hero').getBoundingClientRect().bottom > 0) {   // скрыт или прокручен за край — не рисуем
         if (!still.matches) clock += dt;
         st.shown += (st.soc - st.shown) * Math.min(1, dt * 4);
+        reed.open += ((reed.over ? 1 : 0) - reed.open) * Math.min(1, dt * 7);
         draw();
       }
     }
@@ -174,7 +201,11 @@ const Hero = (() => {
     set(v, fresh) {
       Object.assign(st, { soc: clamp(v.soc || 0, 0, 100), mode: v.mode, fresh, sun: (v.solar.w || 0) > (v.ac_in.w || 0), w: v.mode === 'charging' ? v.w_in || 0 : v.w_out || 0 });
       pal = palette();
-      if (!started) { started = true; requestAnimationFrame(frame); }
+      if (!started) {
+        started = true; requestAnimationFrame(frame);
+        el('hero').addEventListener('mousemove', e => { reed.x = e.clientX - el('hero').getBoundingClientRect().left; reed.over = true; });
+        el('hero').addEventListener('mouseleave', () => reed.over = false);
+      }
     },
   };
 })();
