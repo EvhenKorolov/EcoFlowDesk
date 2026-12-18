@@ -3,7 +3,7 @@
 const Hero = (() => {
   const TAU = Math.PI * 2, TICKS = 100, FRAME = 42;      // ~24 кадра в секунду: виджет висит весь день и не должен греть процессор
   const st = { soc: 0, shown: 0, mode: '', w: 0, sun: false, fresh: false };
-  let pal = null, lanes = [], base = null, baseKey = '', size = '', last = 0, clock = 0, peek = null, reach = 0, peekA = 0, started = false, paused = false;
+  let pal = null, lanes = [], base = null, baseKey = '', size = '', last = 0, clock = 0, started = false, paused = false;
   const still = matchMedia('(prefers-reduced-motion: reduce)');
   const el = id => document.getElementById(id);
   const rgba = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
@@ -127,12 +127,9 @@ const Hero = (() => {
         len += room * .2 * hot;
       }
       if (!lit) len *= .62;
-      if (peekA > .01) { let d = Math.abs(q - reach); d = Math.min(d, 1 - d); len += (room * .96 - len) * peekA * Math.exp(-d * d / .0026); }
       const tip = lit && p - q < 1 / TICKS + .001;                  // последний луч — текущий заряд
-      const near = peekA > .01 && peek != null && Math.abs(q - reach) < .6 / TICKS;
-      let col = lit ? mix(mix(pal.soc, pal.accent, .42 * step(1 - q / Math.max(p, .01), 10)), pal.hot, Math.max(step(hot, 5) * .85, tip ? .9 : 0)) : pal.ink;
-      if (near) col = pal.hot;
-      const line = pen.path(col, step(lit ? .78 + .22 * Math.max(hot, tip ? 1 : 0) : near ? .95 : .17 + .25 * peekA * Math.exp(-Math.pow((q - reach) * 14, 2)), 20), width);
+      const col = lit ? mix(mix(pal.soc, pal.accent, .42 * step(1 - q / Math.max(p, .01), 10)), pal.hot, Math.max(step(hot, 5) * .85, tip ? .9 : 0)) : pal.ink;
+      const line = pen.path(col, step(lit ? .78 + .22 * Math.max(hot, tip ? 1 : 0) : .17, 20), width);
       const x = Math.cos(a), y = Math.sin(a), r1 = r0 + (tip ? Math.max(len, room * .62) : len);
       line.moveTo(m + x * r0, m + y * r0); line.lineTo(m + x * r1, m + y * r1);
     }
@@ -166,44 +163,18 @@ const Hero = (() => {
       if (!paused && !document.hidden && el('hero').getBoundingClientRect().bottom > 0) {   // скрыт или прокручен за край — не рисуем
         if (!still.matches) clock += dt;
         st.shown += (st.soc - st.shown) * Math.min(1, dt * 4);
-        peekA += ((peek == null ? 0 : 1) - peekA) * Math.min(1, dt * 11);
-        if (peek != null) { let d = peek - reach; d -= Math.round(d); reach = (reach + d * Math.min(1, dt * 16) + 1) % 1; }
         draw();
       }
     }
     requestAnimationFrame(frame);
   }
 
-  /* ---------- наведение: сколько останется до выбранного процента ---------- */
-  function peekText(pc, v) {
-    const lim = v.limits || {}, wh = v.capacity_wh ? `${nfc(v.capacity_wh * pc / 100)} Вт·ч` : '';
-    const end = v.mode === 'charging' ? (lim.max_soc || 100) : (lim.min_soc || 0), span = Math.abs(end - v.soc);
-    const ahead = v.mode === 'charging' ? pc > v.soc && pc <= end : v.mode === 'discharging' && pc < v.soc && pc >= end;
-    if (st.fresh && ahead && v.minutes && span > .5) return `через ${dur(v.minutes * 60 * Math.abs(pc - v.soc) / span)}`;
-    return wh;
-  }
-  function start() {
-    const ring = el('ring');
-    ring.addEventListener('pointermove', e => {
-      const r = ring.getBoundingClientRect(), x = e.clientX - r.left - r.width / 2, y = e.clientY - r.top - r.height / 2;
-      if (Math.hypot(x, y) < r.width * .14 || !st.view || st.view.soc == null) return leave();
-      const q = ((Math.atan2(y, x) + Math.PI / 2) / TAU + 1) % 1;
-      if (peek == null && peekA < .05) reach = q;
-      peek = q;
-      const pc = Math.max(1, Math.ceil(q * 100));
-      el('peekPct').innerHTML = `${pc}<small>%</small>`; el('peekSub').textContent = peekText(pc, st.view);
-      ring.classList.add('peek');
-    });
-    const leave = () => { peek = null; ring.classList.remove('peek'); };
-    ring.addEventListener('pointerleave', leave);
-    requestAnimationFrame(frame);
-  }
   return {
     pause(on) { paused = on; },        // окно спрятано в трей: страница сама об этом не узнаёт
     set(v, fresh) {
-      Object.assign(st, { view: v, soc: clamp(v.soc || 0, 0, 100), mode: v.mode, fresh, sun: (v.solar.w || 0) > (v.ac_in.w || 0), w: v.mode === 'charging' ? v.w_in || 0 : v.w_out || 0 });
+      Object.assign(st, { soc: clamp(v.soc || 0, 0, 100), mode: v.mode, fresh, sun: (v.solar.w || 0) > (v.ac_in.w || 0), w: v.mode === 'charging' ? v.w_in || 0 : v.w_out || 0 });
       pal = palette();
-      if (!started) { started = true; start(); }
+      if (!started) { started = true; requestAnimationFrame(frame); }
     },
   };
 })();
