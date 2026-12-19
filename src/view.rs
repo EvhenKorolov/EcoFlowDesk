@@ -135,6 +135,12 @@ impl View {
     pub fn grid_v(&self) -> N {
         self.ac_in.v.filter(|v| *v > 20.)
     }
+    /// Частота при включённой сети: (Гц, настоящая ли). DELTA 3 частоту сети не сообщает, тогда это частота её выхода.
+    pub fn grid_hz(&self) -> Option<(f64, bool)> {
+        self.grid_v()?;
+        let out = self.ac_out.hz.filter(|_| self.ac_out.on != Some(false));
+        self.ac_in.hz.map(|x| (x, true)).or(out.map(|x| (x, false)))
+    }
 }
 
 /// Режим батареи. Когда нагрузка питается от сети, вход и выход почти равны, и разница между ними —
@@ -451,6 +457,12 @@ mod tests {
         assert_eq!(v.battery.cells.len(), 2);
         assert_eq!((v.soc, v.ac_in.a, v.ac_in.hz, v.solar.v), (Some(98.95), Some(0.805), None, None));
         assert_eq!((v.ac_out.on, v.car.on), (Some(true), Some(false)));
+        assert_eq!(v.grid_hz(), None);
+        let mut d = live();
+        d.insert("v3.plug_in_info_ac_out_freq".into(), 50.);
+        assert_eq!(build(&d, "D3M1X", "").unwrap().grid_hz(), Some((50., false)));
+        d.insert("v3.plug_in_info_ac_in_vol".into(), 0.);
+        assert_eq!(build(&d, "D3M1X", "").unwrap().grid_hz(), None); // без сети частоту не показываем
     }
 
     #[test]

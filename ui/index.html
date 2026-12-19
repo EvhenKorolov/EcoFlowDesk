@@ -749,10 +749,12 @@ function render(st) {
   $('kIn').innerHTML = unit(v.w_in, 'Вт'); $('kOut').innerHTML = unit(v.w_out, 'Вт'); $('kSun').innerHTML = unit(v.solar.w ?? 0, 'Вт');
   $('kVin').innerHTML = vinHtml; $('kVin').classList.toggle('none', !gv);
   const hz = gv && v.ac_in.hz ? v.ac_in.hz : 0;
-  $('kHz').innerHTML = hz ? `<b>${nf(hz, hz % 1 ? 1 : 0)}</b> Гц` : '';
+  // DELTA 3 вместо частоты сети присылает ноль; показываем частоту её выхода и так и подписываем
+  const hzOut = gv && !hz && v.ac_out.on !== false ? v.ac_out.hz || 0 : 0, hzShown = hz || hzOut;
+  $('kHz').innerHTML = hzShown ? `<b>${nf(hzShown, hzShown % 1 ? 1 : 0)}</b> Гц${hzOut ? ' вых.' : ''}` : '';
   $('kHz').classList.toggle('warn', !!hz && Math.abs(hz - 50) > 1);   // норма 50 ± 1 Гц
-  $('kHz').title = hz ? (Math.abs(hz - 50) > 1 ? 'Частота вне нормы 49–51 Гц' : 'Частота в норме') : '';
-  $('mHz').innerHTML = hz ? unit(hz, 'Гц') : '<small style="margin:0">—</small>';
+  $('kHz').title = hz ? (Math.abs(hz - 50) > 1 ? 'Частота вне нормы 49–51 Гц' : 'Частота в норме') : hzOut ? 'Частота на выходе станции: частоту сети эта модель не сообщает' : '';
+  $('mHz').innerHTML = hzShown ? unit(hzShown, hzOut ? 'Гц вых.' : 'Гц') : '<small style="margin:0">—</small>';
   const vo = v.ac_out && v.ac_out.v > 20 ? v.ac_out.v : 0;
   $('kVout').innerHTML = vo ? unit(vo, 'В') : 'выкл.'; $('kVout').classList.toggle('none', !vo);
   $('kTemp').innerHTML = unit(v.battery.temp, '°C');

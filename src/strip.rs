@@ -135,7 +135,10 @@ fn cell(id: &str, v: Option<&View>, p: &Palette) -> Cell {
             Some(u) => Cell { fx: Fx::Wave(2), grid: Some(true), ..number(Some(u), "В", 0) },
             None => Cell { grid: Some(false), ..word("нет", true) },
         },
-        "hz" => Cell { fx: Fx::Wave(4), ..number(v.ac_in.hz.filter(|_| v.grid_v().is_some()), "Гц", 0) },
+        "hz" => match v.grid_hz() {
+            Some((hz, own)) => Cell { fx: Fx::Wave(4), ..number(Some(hz), if own { "Гц" } else { "Гц вых." }, 0) },
+            None => none,
+        },
         "eta" => match (v.mode, v.minutes) {
             (Mode::Full, _) => word("полная", false),
             (_, Some(m)) if m >= 60. => word(format!("{}ч {:02}м", (m / 60.) as i64, (m % 60.) as i64), false),
