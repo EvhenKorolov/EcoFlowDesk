@@ -68,8 +68,8 @@ pub struct Config {
     pub w: Option<f64>,
     pub h: Option<f64>,
     pub theme: String,
-    /// анимация заряда: orb или tube
-    pub charge: String,
+    /// поколение внешнего вида; 27 — стиль iOS
+    pub look: u32,
     pub show: BTreeMap<String, bool>,
     pub collapsed: BTreeMap<String, bool>,
     pub range: u32,
@@ -93,8 +93,8 @@ impl Default for Config {
             y: None,
             w: None,
             h: None,
-            theme: "dark".into(),
-            charge: "orb".into(),
+            theme: "ios".into(),
+            look: LOOK,
             show: BTreeMap::new(),
             collapsed: BTreeMap::new(),
             range: 6,
@@ -104,6 +104,16 @@ impl Default for Config {
             start_hidden: false,
             strip: Strip::default(),
         }
+    }
+}
+
+const LOOK: u32 = 27;
+
+/// Настройки версий до 2.2: один раз включаем тему iOS той же яркости, прежние темы остаются в списке.
+fn modernize(c: &mut Config, saved: &Map<String, Value>) {
+    if !saved.is_empty() && !saved.contains_key("look") {
+        let light = ["light", "cloud", "sand", "mint", "lavender"].contains(&c.theme.as_str());
+        c.theme = if light { "ios-light" } else { "ios" }.into();
     }
 }
 
@@ -148,8 +158,9 @@ fn try_set(cur: &mut Value, path: &[&str], v: &Value) {
 
 impl Config {
     pub fn load() -> Self {
-        let saved = fs::read(dir().join("config.json")).ok().and_then(|b| serde_json::from_slice::<Map<String, Value>>(&b).ok());
-        let mut c = merge(&Config::default(), &saved.unwrap_or_default());
+        let saved = fs::read(dir().join("config.json")).ok().and_then(|b| serde_json::from_slice::<Map<String, Value>>(&b).ok()).unwrap_or_default();
+        let mut c = merge(&Config::default(), &saved);
+        modernize(&mut c, &saved);
         if c.sn.is_empty() {
             c = merge(&c, &env_settings());
         }
@@ -205,6 +216,19 @@ mod tests {
         assert_eq!((c.email.as_str(), c.x, c.y, c.range, c.theme.as_str()), ("a@b", Some(104), None, 6, "sand"));
         assert_eq!((c.strip.items.len(), c.strip.labels, c.strip.offset, c.strip.enabled), (2, true, Some(12.5), true));
         assert_eq!((c.notify.grid, c.notify.sound), (false, true));
+    }
+
+    #[test]
+    fn ios_theme_is_switched_on_once() {
+        let theme = |json: &str| {
+            let m: Map<String, Value> = serde_json::from_str(json).unwrap();
+            let mut c = merge(&Config::default(), &m);
+            modernize(&mut c, &m);
+            c.theme
+        };
+        assert_eq!(theme(r#"{"theme":"cosmos","charge":"orb"}"#), "ios");
+        assert_eq!(theme(r#"{"theme":"mint"}"#), "ios-light");
+        assert_eq!(theme(r#"{"theme":"cosmos","look":27}"#), "cosmos");
     }
 
     #[test]

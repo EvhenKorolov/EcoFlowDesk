@@ -63,7 +63,7 @@ mod tests {
     #[test]
     fn every_theme_is_readable() {
         let ids: Vec<&str> = THEMES_JS.lines().filter_map(|l| l.trim().strip_prefix("{ id: '")?.split('\'').next()).collect();
-        assert_eq!(ids.len(), 17);
+        assert_eq!(ids.len(), 19);
         for id in ids {
             assert!(Palette::find(id).is_some(), "{id}");
         }
