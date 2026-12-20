@@ -6,7 +6,7 @@ public enum Mode: String, Codable, Sendable {
     case charging, discharging, full, idle
 }
 
-public struct Port: Equatable, Sendable {
+public struct PowerPort: Equatable, Sendable {
     public var w: Double?
     public var v: Double?
     public var a: Double?
@@ -51,12 +51,12 @@ public struct StationView: Equatable, Sendable {
     public var capacityWh: Double?
     public var wIn: Double = 0
     public var wOut: Double = 0
-    public var acIn = Port()
-    public var acOut = Port()
-    public var solar = Port()
+    public var acIn = PowerPort()
+    public var acOut = PowerPort()
+    public var solar = PowerPort()
     public var usbA: Double = 0
     public var usbC: Double = 0
-    public var car = Port()
+    public var car = PowerPort()
     public var battery = Battery()
     public var temps = Temps()
     public var limits = Limits()
@@ -230,13 +230,13 @@ extension StationView {
         v.minutes = g.any(["v3.cms_chg_rem_time", "v3.bms_chg_rem_time"])
         v.wIn = wIn
         v.wOut = wOut
-        v.acIn = Port(w: wAcIn, v: vIn, a: unplugged ? 0 : aIn, hz: g.pos(["v3.plug_in_info_ac_in_feq"]))
-        v.acOut = Port(w: acOut, v: vOut, a: g.one("v3.plug_in_info_ac_out_amp").map(abs) ?? ratio(acOut, vOut),
+        v.acIn = PowerPort(w: wAcIn, v: vIn, a: unplugged ? 0 : aIn, hz: g.pos(["v3.plug_in_info_ac_in_feq"]))
+        v.acOut = PowerPort(w: acOut, v: vOut, a: g.one("v3.plug_in_info_ac_out_amp").map(abs) ?? ratio(acOut, vOut),
                        hz: g.pos(["v3.plug_in_info_ac_out_freq", "v3.ac_out_freq"]), on: acOn, xboost: g.flag(["v3.xboost_en"]))
-        v.solar = Port(w: sun, v: vPv, a: ratio(g.one("v3.pow_get_pv"), vPv))
+        v.solar = PowerPort(w: sun, v: vPv, a: ratio(g.one("v3.pow_get_pv"), vPv))
         v.usbA = usbA
         v.usbC = usbC
-        v.car = Port(w: car, on: flow("v3.flow_info_12v"))
+        v.car = PowerPort(w: car, on: flow("v3.flow_info_12v"))
         var bt = Battery()
         bt.v = vBat
         bt.a = amp
@@ -284,13 +284,13 @@ extension StationView {
         v.wIn = g.any(["pd.wattsInSum", "inv.inputWatts"]) ?? 0
         v.wOut = g.any(["pd.wattsOutSum", "inv.outputWatts"]) ?? 0
         // без сети датчик тока показывает наводку
-        v.acIn = Port(w: g.one("inv.inputWatts"), v: vIn, a: g.milli("inv.acInAmp").map { (vIn ?? 0) > 20 ? $0 : 0 }, hz: g.pos(["inv.acInFreq"]))
-        v.acOut = Port(w: g.one("inv.outputWatts"), v: g.milli("inv.invOutVol"), a: g.milli("inv.invOutAmp"), hz: g.pos(["inv.invOutFreq"]),
+        v.acIn = PowerPort(w: g.one("inv.inputWatts"), v: vIn, a: g.milli("inv.acInAmp").map { (vIn ?? 0) > 20 ? $0 : 0 }, hz: g.pos(["inv.acInFreq"]))
+        v.acOut = PowerPort(w: g.one("inv.outputWatts"), v: g.milli("inv.invOutVol"), a: g.milli("inv.invOutAmp"), hz: g.pos(["inv.invOutFreq"]),
                        on: g.flag(["pd.acEnabled", "inv.cfgAcEnabled"]), xboost: g.flag(["inv.cfgAcXboost"]))
-        v.solar = Port(w: sun, v: panel(sun, g.milli("mppt.inVol")), a: g.milli("mppt.inAmp"))
+        v.solar = PowerPort(w: sun, v: panel(sun, g.milli("mppt.inVol")), a: g.milli("mppt.inAmp"))
         v.usbA = g.sum(["pd.usb1Watts", "pd.usb2Watts", "pd.qcUsb1Watts", "pd.qcUsb2Watts"])
         v.usbC = g.sum(["pd.typec1Watts", "pd.typec2Watts"])
-        v.car = Port(w: abs(g.any(["pd.carWatts", "mppt.carOutWatts"]) ?? 0), on: g.flag(["pd.carState", "mppt.carState"]))
+        v.car = PowerPort(w: abs(g.any(["pd.carWatts", "mppt.carOutWatts"]) ?? 0), on: g.flag(["pd.carState", "mppt.carState"]))
         var bt = Battery()
         bt.v = vBat
         bt.a = amp

@@ -184,7 +184,7 @@ struct PortsSection: View {
         }
     }
 
-    private func detail(_ p: Port) -> String {
+    private func detail(_ p: PowerPort) -> String {
         var t: [String] = []
         if let v = p.v, v > 0 { t.append("\(Fmt.n(v, v < 100 ? 1 : 0)) В") }
         if let a = p.a, a > 0 { t.append("\(Fmt.n(a, 1)) А") }
