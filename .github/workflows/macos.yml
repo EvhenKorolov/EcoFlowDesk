@@ -1,0 +1,23 @@
+name: macOS
+
+on:
+  push:
+    paths: ["macos/**", "icon.png", ".github/workflows/macos.yml"]
+  pull_request:
+    paths: ["macos/**"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tests
+        working-directory: macos
+        run: swift test
+      - name: App
+        run: macos/Support/build-app.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EcoFlowDesk-macOS
+          path: macos/build/EcoFlowDesk-macOS.zip
