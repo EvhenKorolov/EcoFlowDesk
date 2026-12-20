@@ -6,6 +6,8 @@ on:
   pull_request:
     paths: ["macos/**"]
   workflow_dispatch:
+  release:
+    types: [published]
 
 jobs:
   build:
