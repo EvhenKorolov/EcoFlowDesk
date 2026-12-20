@@ -21,3 +21,14 @@ jobs:
         with:
           name: EcoFlowDesk-macOS
           path: macos/build/EcoFlowDesk-macOS.zip
+      - name: Screenshot of the demo
+        continue-on-error: true
+        run: |
+          "macos/build/EcoFlow Desk.app/Contents/MacOS/EcoFlowDesk" --demo > app.log 2>&1 &
+          sleep 20
+          screencapture -x screen.png
+          pgrep -x EcoFlowDesk && echo "работает" || (echo "упала"; cat app.log)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screenshot
+          path: screen.png
