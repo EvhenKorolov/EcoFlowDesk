@@ -36,3 +36,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$GITHUB_REF_NAME" macos/build/EcoFlowDesk-macOS.zip --clobber --repo "$GITHUB_REPOSITORY"
+      - name: Release
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/claude/focused-turing-5vncya')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          TAG="macos-v$VERSION"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Релиз $TAG уже есть"
+            exit 0
+          fi
+          sed "s/__TAG__/$TAG/g" macos/Support/release-notes.md > notes.md
+          gh release create "$TAG" macos/build/EcoFlowDesk-macOS.zip --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "EcoFlow Desk $VERSION для macOS" --notes-file notes.md --latest=false

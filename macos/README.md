@@ -37,7 +37,7 @@ cd macos && swift test
 macos/Support/build-app.sh
 ```
 
-Чтобы выпустить новую версию, опубликуйте на GitHub релиз с тегом `macos-v<версия>`: сборка сама приложит к нему архив.
+Релиз `macos-v<версия>` (версия берётся из `Cargo.toml`) сборка на GitHub создаёт сама при пуше в `main`, если такого релиза ещё нет, и прикладывает к нему архив. Описание релиза — в `Support/release-notes.md`.
 
 Готовое приложение появится в `macos/build/EcoFlow Desk.app`, архив для раздачи — в `macos/build/EcoFlowDesk-macOS.zip`. Запуск с демо-данными без сборки приложения:
 
