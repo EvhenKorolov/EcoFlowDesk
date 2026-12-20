@@ -10,6 +10,8 @@ on:
 jobs:
   build:
     runs-on: macos-15
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - name: Tests
@@ -27,3 +29,8 @@ jobs:
           sleep 15
           pgrep -x EcoFlowDesk || (cat app.log; exit 1)
           pkill -x EcoFlowDesk
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/macos-v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" macos/build/EcoFlowDesk-macOS.zip --clobber --repo "$GITHUB_REPOSITORY"
