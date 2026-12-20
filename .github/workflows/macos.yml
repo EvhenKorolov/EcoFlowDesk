@@ -21,22 +21,9 @@ jobs:
         with:
           name: EcoFlowDesk-macOS
           path: macos/build/EcoFlowDesk-macOS.zip
-      - name: Screenshots of the demo
-        continue-on-error: true
+      - name: The app starts
         run: |
-          CFG="$HOME/Library/Application Support/EcoFlowDesk"
-          mkdir -p "$CFG"
-          for order in '"power","forecast"' '"grid","energy"' '"flow","temps"' '"battery","ports"'; do
-            echo "{\"order\": [$order]}" > "$CFG/config.json"
-            "macos/build/EcoFlow Desk.app/Contents/MacOS/EcoFlowDesk" --demo > app.log 2>&1 &
-            sleep 15
-            pgrep -x EcoFlowDesk && echo "работает" || (echo "упала"; cat app.log)
-            screencapture -x screen.png
-            pkill -x EcoFlowDesk; sleep 2
-            sips -s format jpeg -s formatOptions 60 --resampleWidth 1200 screen.png --out shot.jpg >/dev/null
-            echo "SHOT-BEGIN"; base64 -i shot.jpg | fold -w 4000; echo "SHOT-END"
-          done
-      - uses: actions/upload-artifact@v4
-        with:
-          name: screenshot
-          path: screen.png
+          "macos/build/EcoFlow Desk.app/Contents/MacOS/EcoFlowDesk" --demo > app.log 2>&1 &
+          sleep 15
+          pgrep -x EcoFlowDesk || (cat app.log; exit 1)
+          pkill -x EcoFlowDesk

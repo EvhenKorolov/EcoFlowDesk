@@ -35,6 +35,7 @@ struct EcoFlowDeskApp: App {
             DashboardView()
                 .environment(model)
                 .preferredColorScheme(scheme)
+                .environment(\.locale, Locale(identifier: "ru_RU"))
         }
         .defaultSize(width: 520, height: 880)
         .windowToolbarStyle(.unifiedCompact)
@@ -46,8 +47,9 @@ struct EcoFlowDeskApp: App {
             MenuBarPanel()
                 .environment(model)
                 .preferredColorScheme(scheme)
+                .environment(\.locale, Locale(identifier: "ru_RU"))
         } label: {
-            MenuBarLabel().environment(model)
+            MenuBarLabel().environment(model).environment(\.locale, Locale(identifier: "ru_RU"))
         }
         .menuBarExtraStyle(.window)
 
@@ -55,6 +57,7 @@ struct EcoFlowDeskApp: App {
             SettingsView()
                 .environment(model)
                 .preferredColorScheme(scheme)
+                .environment(\.locale, Locale(identifier: "ru_RU"))
         }
     }
 
