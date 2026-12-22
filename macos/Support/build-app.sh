@@ -24,7 +24,7 @@ done
 iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 rm -rf "$ICONSET"
 
-# подпись без сертификата: программа запускается на этом Mac, на другом — через «Открыть» в контекстном меню
+# подпись без сертификата: на другом Mac запуск разрешают в «Конфиденциальность и безопасность» (см. README)
 codesign --force --sign - --timestamp=none "$APP"
 ditto -c -k --keepParent "$APP" build/EcoFlowDesk-macOS.zip
 echo "Готово: macos/$APP"
