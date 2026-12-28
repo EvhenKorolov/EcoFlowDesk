@@ -1,6 +1,6 @@
 [package]
 name = "ecoflow-desk"
-version = "2.3.0"
+version = "2.4.0"
 edition = "2021"
 description = "Виджет Windows для станций EcoFlow"
 publish = false
@@ -16,6 +16,7 @@ log = { version = "0.4", features = ["std"] }
 rumqttc = { version = "0.25", default-features = false, features = ["use-native-tls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.11"
 tao = { version = "0.38", default-features = false, features = ["rwh_06"] }
 tiny-skia = "0.12"
 tray-icon = { version = "0.28", default-features = false }

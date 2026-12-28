@@ -9,6 +9,7 @@ use crate::{
     strip::{self, StripModel},
     theme::Palette,
     toast::{Kind, Toast},
+    update,
     view::{self, fmt_dur, Mode, View},
     win, Cmd, Flat,
 };
@@ -333,6 +334,11 @@ impl App {
             "save_settings" => self.save_settings(&arg),
             "save_prefs" => self.save_prefs(&arg),
             "select_device" => self.select(arg.as_str().unwrap_or_default()),
+            "update_state" => return update::state(),
+            "update" => match arg.as_str().unwrap_or_default() {
+                "restart" => self.send(Cmd::Restart),
+                what => update::ask(what),
+            },
             "test_notify" => self.test_notify(arg.as_str().unwrap_or_default()),
             "set_on_top" => {
                 let on = arg.as_bool().unwrap_or(false);
@@ -397,7 +403,7 @@ impl App {
     }
 
     fn save_prefs(&self, prefs: &Value) {
-        const ALLOWED: [&str; 9] = ["collapsed", "order", "notify", "range", "theme", "show", "close_to_tray", "start_hidden", "strip"];
+        const ALLOWED: [&str; 10] = ["auto_update", "collapsed", "order", "notify", "range", "theme", "show", "close_to_tray", "start_hidden", "strip"];
         let Some(p) = prefs.as_object() else { return };
         let patch: Map<String, Value> = p.iter().filter(|(k, _)| ALLOWED.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect();
         let reset = prefs["strip"]["reset_pos"].as_bool() == Some(true);

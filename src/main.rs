@@ -18,6 +18,7 @@ mod strip_paint;
 mod theme;
 mod toast;
 mod tray;
+mod update;
 mod view;
 mod win;
 
@@ -58,6 +59,9 @@ pub enum Cmd {
     Compact,
     Drag,
     Resize(String),
+    /// новая версия на месте: перезапуститься, как только окно не на виду
+    Updated,
+    Restart,
 }
 
 pub fn now() -> f64 {
@@ -85,7 +89,7 @@ fn main() {
     let app = App::new(demo, move |c| {
         let _ = proxy.lock().unwrap().send_event(c);
     });
-    let hidden = has("--tray") || app.cfg().start_hidden;
+    let hidden = !has("--show") && (has("--tray") || app.cfg().start_hidden);
     let mut main = match Main::new(&events, app.clone(), hidden, has("--debug")) {
         Ok(m) => m,
         Err(e) => {
@@ -96,13 +100,18 @@ fn main() {
     };
     strip::start(app.clone());
     panel::start(app.clone());
-    toast::start(app);
+    toast::start(app.clone());
+    update::start(app);
 
     events.run(move |event, _, flow| {
         *flow = ControlFlow::Wait;
         match event {
             Event::UserEvent(Cmd::Quit) => {
                 main.quit();
+                *flow = ControlFlow::Exit;
+            }
+            Event::UserEvent(Cmd::Restart) => {
+                main.restart();
                 *flow = ControlFlow::Exit;
             }
             Event::UserEvent(c) => main.on(c),
@@ -132,6 +141,7 @@ struct Main {
     ready: bool,
     want_show: bool,
     moved: bool,
+    updated: bool,
     _web: WebContext,
 }
 
@@ -172,7 +182,7 @@ impl Main {
             .with_browser_accelerator_keys(debug)
             .with_devtools(debug)
             .build(&window)?;
-        Ok(Self { tray: tray::Tray::new(&app), app, view, window, ready: false, want_show: !hidden, moved: false, _web: web })
+        Ok(Self { tray: tray::Tray::new(&app), app, view, window, ready: false, want_show: !hidden, moved: false, updated: false, _web: web })
     }
 
     fn on(&mut self, c: Cmd) {
@@ -212,7 +222,13 @@ impl Main {
                 };
                 let _ = self.window.drag_resize_window(d);
             }
-            Cmd::Quit => {}
+            Cmd::Updated => {
+                self.updated = true;
+                if !self.window.is_visible() && !self.want_show {
+                    self.app.send(Cmd::Restart);
+                }
+            }
+            Cmd::Quit | Cmd::Restart => {}
         }
     }
 
@@ -234,6 +250,9 @@ impl Main {
         self.remember();
         self.window.set_visible(false);
         self.sleep(true);
+        if self.updated {
+            self.app.send(Cmd::Restart);
+        }
     }
 
     /// Пока окна не видно, страница не рисует и отдаёт память.
@@ -255,6 +274,18 @@ impl Main {
                 (c.w, c.h) = (Some(s.width.round()), Some(s.height.round()));
             }
         });
+    }
+
+    /// Уступает место новой версии; окно остаётся таким же: открытым или в трее.
+    fn restart(&mut self) {
+        let mode = if self.window.is_visible() { "--show" } else { "--tray" };
+        self.quit();
+        win::release_instance();
+        let debug = std::env::args().filter(|a| a == "--debug");
+        let run = std::env::current_exe().and_then(|exe| std::process::Command::new(exe).arg(mode).args(debug).spawn());
+        if let Err(e) = run {
+            log::error!("новая версия не запустилась: {e}");
+        }
     }
 
     fn quit(&mut self) {

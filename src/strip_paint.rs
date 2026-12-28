@@ -1,4 +1,4 @@
-//! Отрисовка полоски, вид «Карточки» (вид «Диспетчер задач» — в tiles.rs): одна ячейка — один показатель. Если станций несколько, ячейка делится на строки.
+//! Отрисовка полоски, вид «Карточки» (вид «Плитки с графиками» — в tiles.rs): одна ячейка — один показатель. Если станций несколько, ячейка делится на строки.
 //!
 //! Фон и текст рисуются только при изменениях, каждый кадр двигаются лишь лёгкие блики поверх них.
 
@@ -100,6 +100,18 @@ impl Painter {
     }
     pub fn rows(&self) -> usize {
         self.model.as_ref().map_or(1, |m| m.stations.len().clamp(1, MAX_ROWS))
+    }
+    /// Серийный номер станции в строке row.
+    pub fn station(&self, row: usize) -> Option<String> {
+        self.model.as_ref()?.stations.get(row).map(|s| s.sn.clone()).filter(|s| !s.is_empty())
+    }
+    /// Ячейка на расстоянии x от левого края: показатель, её начало и ширина. Ячейка с именами — это заряд.
+    pub fn tile_at(&self, x: f32) -> Option<(&'static str, f32, f32)> {
+        let m = self.model.as_ref()?;
+        // промежуток относится к ячейке слева от него
+        let c = self.slots.iter().rev().find(|c| c.x <= x).or(self.slots.first())?;
+        let id = c.col.map_or("soc", |i| m.cols[i].id);
+        (!id.is_empty()).then_some((id, c.x, c.w))
     }
     /// Номер строки на высоте y (доля высоты полоски).
     pub fn row_at(&self, y: f32) -> usize {

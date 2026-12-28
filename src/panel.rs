@@ -1,6 +1,7 @@
-//! Панель над полоской вида «Диспетчер задач»: подробности показателя, по плитке которого щёлкнули.
+//! Панель над полоской: подробности показателя, на который навели мышь.
 //!
-//! Окно живёт в своём потоке. Закрывается щелчком мимо, клавишей Esc или повторным щелчком по плитке.
+//! Окно живёт в своём потоке и не забирает фокус. Открывается с небольшой задержкой, чтобы не мелькать,
+//! когда курсор просто проходит мимо, и остаётся, пока курсор на полоске или на самой панели.
 
 use crate::{
     app::App,
@@ -23,14 +24,19 @@ use std::{
 };
 use tiny_skia::Pixmap;
 use windows_sys::Win32::{
-    Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
-    UI::{Controls::WM_MOUSELEAVE, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+    Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
+    UI::{Controls::WM_MOUSELEAVE, WindowsAndMessaging::*},
 };
 
 const CLASS: &str = "EcoFlowDeskPanelRs";
 const WM_ASK: u32 = WM_APP + 1;
 const TICK: usize = 1;
 const FRAME: usize = 2;
+const POLL: usize = 3;
+/// Задержки в секундах: первое появление, переход на соседнюю ячейку, закрытие.
+const OPEN: f32 = 0.35;
+const SWITCH: f32 = 0.12;
+const LEAVE: f32 = 0.3;
 const RISE: f32 = 0.14; // секунд на появление
 
 /// Размеры в логических px: ширина, поле под тень, поля внутри, зазор до панели задач.
@@ -270,22 +276,31 @@ pub struct Ask {
     pub scale: f32,
 }
 
-static ASK: Mutex<Option<Ask>> = Mutex::new(None);
+/// Что сделала мышь на полоске.
+pub enum Mouse {
+    Over(Ask),
+    Left,
+    /// щёлкнули или потащили полоску — панель мешает
+    Busy,
+}
+
+static ASK: Mutex<Option<Mouse>> = Mutex::new(None);
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
 
-fn send(ask: Option<Ask>) {
-    *ASK.lock().unwrap() = ask;
+/// Можно звать из любого потока.
+pub fn mouse(m: Mouse) {
+    *ASK.lock().unwrap() = Some(m);
     let h = WINDOW.load(Ordering::Relaxed);
     if h != 0 {
         unsafe { PostMessageW(h as HWND, WM_ASK, 0, 0) };
     }
 }
-/// Открыть панель; повторная просьба о той же плитке закрывает её. Можно звать из любого потока.
-pub fn toggle(ask: Ask) {
-    send(Some(ask));
-}
-pub fn close() {
-    send(None);
+
+/// Что сделать с панелью, когда истечёт задержка.
+#[derive(Clone)]
+enum Plan {
+    Show(Ask),
+    Hide,
 }
 
 struct Panel {
@@ -296,8 +311,8 @@ struct Panel {
     content: Option<Content>,
     img: Option<Pixmap>,
     hover: Option<Button>,
-    /// окно, которое было активным до панели
-    before: HWND,
+    plan: Option<(Plan, Instant)>,
+    /// когда появилась
     since: Instant,
 }
 
@@ -315,7 +330,7 @@ pub fn start(app: Arc<App>) {
                 content: None,
                 img: None,
                 hover: None,
-                before: std::ptr::null_mut(),
+                plan: None,
                 since: Instant::now(),
             })
         });
@@ -325,6 +340,9 @@ pub fn start(app: Arc<App>) {
 }
 
 unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg == WM_MOUSEACTIVATE {
+        return MA_NOACTIVATE as LRESULT;
+    }
     let done = PANEL.with(|p| match p.try_borrow_mut() {
         Ok(mut p) => p.as_mut().is_some_and(|p| p.on(msg, wp, lp)),
         Err(_) => false,
@@ -342,9 +360,8 @@ impl Panel {
                 }
                 self.push();
             }
+            WM_TIMER if wp == POLL => self.poll(),
             WM_TIMER => self.tick(),
-            WM_ACTIVATE if wp & 0xffff == WA_INACTIVE as usize => self.hide(),
-            WM_KEYDOWN if wp == VK_ESCAPE as usize => self.hide(),
             WM_MOUSEMOVE => {
                 win::track_leave(self.hwnd);
                 self.set_hover(self.button(lp));
@@ -365,25 +382,57 @@ impl Panel {
     }
 
     fn ask(&mut self) {
-        let new = ASK.lock().unwrap().take();
-        let same = |a: &Ask, b: &Ask| (a.id, &a.sn) == (b.id, &b.sn);
-        let Some(new) = new.filter(|n| !self.open.as_ref().is_some_and(|o| same(o, n))) else { return self.hide() };
-        let Some(c) = self.app.panel(&new.sn, new.id) else {
-            // данных ещё нет — показывать нечего, открываем окно программы
-            self.hide();
-            return self.app.open_station(&new.sn);
+        let Some(m) = ASK.lock().unwrap().take() else { return };
+        let plan = match m {
+            Mouse::Busy => return self.hide(),
+            Mouse::Left => Plan::Hide,
+            Mouse::Over(a) => Plan::Show(a),
         };
+        self.plan = Some((plan, Instant::now()));
+        unsafe { SetTimer(self.hwnd, POLL, 30, None) };
+    }
+
+    fn poll(&mut self) {
+        let Some((plan, at)) = self.plan.clone() else { return self.stop_poll() };
+        let passed = at.elapsed().as_secs_f32();
+        match plan {
+            Plan::Show(a) => {
+                if self.open.as_ref().is_some_and(|o| (o.id, &o.sn) == (a.id, &a.sn)) {
+                    self.stop_poll();
+                } else if passed >= if self.open.is_some() { SWITCH } else { OPEN } {
+                    self.stop_poll();
+                    self.show(a);
+                }
+            }
+            Plan::Hide if self.open.is_none() => self.stop_poll(),
+            // с полоски можно перейти на панель и нажать её кнопки
+            Plan::Hide if self.under(win::cursor()) => self.plan = Some((Plan::Hide, Instant::now())),
+            Plan::Hide if passed >= LEAVE => self.hide(),
+            Plan::Hide => {}
+        }
+    }
+    fn stop_poll(&mut self) {
+        self.plan = None;
+        unsafe { KillTimer(self.hwnd, POLL) };
+    }
+
+    /// Точка на панели или в зазоре между ней и полоской.
+    fn under(&self, p: POINT) -> bool {
+        self.open.as_ref().is_some_and(|a| reach(&win::rect(self.hwnd), &a.anchor, a.scale, p))
+    }
+
+    fn show(&mut self, a: Ask) {
+        let Some(c) = self.app.panel(&a.sn, a.id) else { return self.hide() };
         let first = self.open.is_none();
-        (self.open, self.content, self.hover) = (Some(new), Some(c), None);
+        (self.open, self.content, self.hover) = (Some(a), Some(c), None);
         if first {
             self.since = Instant::now();
-            self.before = unsafe { GetForegroundWindow() };
         }
         self.draw();
         if first {
-            // фокус нужен, чтобы заметить щелчок мимо панели и клавишу Esc
-            win::bring_to_front(self.hwnd, true);
             unsafe {
+                ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+                SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                 SetTimer(self.hwnd, TICK, 1000, None);
                 if self.app.cfg().strip.anim {
                     SetTimer(self.hwnd, FRAME, 16, None);
@@ -394,11 +443,6 @@ impl Panel {
 
     fn tick(&mut self) {
         let Some(a) = &self.open else { return };
-        // если Windows не отдала фокус, о щелчке мимо скажет смена активного окна
-        let front = unsafe { GetForegroundWindow() };
-        if front != self.hwnd && front != self.before && !front.is_null() {
-            return self.hide();
-        }
         match self.app.panel(&a.sn, a.id) {
             Some(c) => {
                 if self.content.as_ref() != Some(&c) {
@@ -411,6 +455,7 @@ impl Panel {
     }
 
     fn hide(&mut self) {
+        self.stop_poll();
         if self.open.take().is_none() {
             return;
         }
@@ -450,6 +495,13 @@ impl Panel {
             self.draw();
         }
     }
+}
+
+/// Видимая часть окна w вместе с полосой до ячейки a: по ней курсор идёт с полоски на панель.
+fn reach(w: &RECT, a: &RECT, s: f32, p: POINT) -> bool {
+    let m = (M * s).round() as i32;
+    let (top, bottom) = ((w.top + m).min(a.bottom), (w.bottom - m).max(a.top));
+    (w.left + m..w.right - m).contains(&p.x) && (top..bottom).contains(&p.y)
 }
 
 /// Угол картинки (вместе с полем под тень): над плиткой по её середине, но не за краем экрана.
@@ -505,6 +557,13 @@ mod tests {
         let c = panel("soc", 0, "ios");
         let y = height(&c) - 20.;
         assert_eq!([(20., y), (300., y), (20., 60.), (-1., y), (20., y + 30.)].map(|p| button_at(&c, p.0, p.1)), [Some(Button::Window), Some(Button::Settings), None, None, None]);
+    }
+
+    #[test]
+    fn way_from_strip_to_panel() {
+        let (w, a) = (RECT { left: 100, top: 500, right: 452, bottom: 1039 }, RECT { left: 200, top: 1033, right: 300, bottom: 1079 });
+        let at = |x, y| reach(&w, &a, 1., POINT { x, y });
+        assert_eq!([at(250, 700), at(250, 1028), at(250, 1040), at(110, 700), at(250, 505)], [true, true, false, false, false]);
     }
 
     #[test]

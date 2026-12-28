@@ -90,6 +90,8 @@ pub struct Config {
     pub notify: Notify,
     pub close_to_tray: bool,
     pub start_hidden: bool,
+    /// ставить новые версии с GitHub без вопросов
+    pub auto_update: bool,
     pub strip: Strip,
 }
 impl Default for Config {
@@ -115,6 +117,7 @@ impl Default for Config {
             notify: Notify::default(),
             close_to_tray: true,
             start_hidden: false,
+            auto_update: true,
             strip: Strip::default(),
         }
     }

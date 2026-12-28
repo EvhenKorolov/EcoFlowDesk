@@ -10,7 +10,7 @@ use crate::{
     config::{self, Look},
     history::{Point, STEP},
     paint::num,
-    panel,
+    panel::{self, Mouse},
     strip_paint::Painter,
     theme::{Palette, Rgb},
     view::{self, Mode, View},
@@ -330,6 +330,8 @@ struct Strip {
     shown_at: Instant,
     hover: bool,
     press: Option<POINT>,
+    /// ячейка под курсором: показатель и станция
+    over: Option<(&'static str, String)>,
     /// смещение курсора от левого края полоски во время перетаскивания
     drag: Option<i32>,
 }
@@ -354,6 +356,7 @@ pub fn start(app: Arc<App>) {
                 shown_at: Instant::now(),
                 hover: false,
                 press: None,
+                over: None,
                 drag: None,
             })
         });
@@ -386,9 +389,11 @@ impl Strip {
                 self.press = Some(win::cursor());
                 unsafe { SetCapture(self.hwnd) };
             }
-            WM_MOUSEMOVE => self.mouse_move(),
+            WM_MOUSEMOVE => self.mouse_move(lp),
             WM_MOUSELEAVE => {
                 self.hover = false;
+                self.over = None;
+                panel::mouse(Mouse::Left);
                 self.tick();
             }
             WM_LBUTTONUP => {
@@ -400,23 +405,29 @@ impl Strip {
                     self.click(lp);
                 }
             }
-            WM_RBUTTONUP => self.app.open_row(self.row_at(lp)),
+            WM_RBUTTONUP => self.click(lp),
             _ => return false,
         }
         true
     }
 
-    /// Плитка открывает панель с подробностями, карточка — сразу окно программы.
+    /// Щелчок открывает окно; пока курсор не сменит ячейку, панель не возвращается.
     fn click(&self, lp: LPARAM) {
+        panel::mouse(Mouse::Busy);
+        self.app.open_row(self.row_at(lp));
+    }
+
+    /// Сообщает панели, над какой ячейкой курсор.
+    fn point(&mut self, lp: LPARAM) {
         let row = self.row_at(lp);
-        let Some(((id, x, w), (left, top))) = self.paint.tile_at(f32::from(lp as i16)).zip(self.pos) else {
-            return self.app.open_row(row);
-        };
-        let Some(st) = self.app.strip_model().stations.into_iter().nth(row).filter(|s| !s.sn.is_empty()) else {
-            return self.app.open_row(row);
-        };
+        let cell = self.paint.tile_at(f32::from(lp as i16)).zip(self.paint.station(row)).zip(self.pos);
+        let Some((((id, x, w), sn), (left, top))) = cell else { return };
+        if self.over.as_ref().is_some_and(|o| o.0 == id && o.1 == sn) {
+            return;
+        }
+        self.over = Some((id, sn.clone()));
         let anchor = RECT { left: left + x as i32, top, right: left + (x + w) as i32, bottom: top + self.size.1 };
-        panel::toggle(panel::Ask { sn: st.sn, id, anchor, scale: win::scale_of(self.hwnd) });
+        panel::mouse(Mouse::Over(panel::Ask { sn, id, anchor, scale: win::scale_of(self.hwnd) }));
     }
 
     fn tick(&mut self) {
@@ -426,6 +437,7 @@ impl Strip {
             if self.shown {
                 unsafe { ShowWindow(self.hwnd, SW_HIDE) };
                 self.shown = false;
+                panel::mouse(Mouse::Busy);
                 self.animate(false);
             }
             return;
@@ -527,17 +539,20 @@ impl Strip {
         self.paint.row_at(f32::from((lp >> 16) as i16) / self.size.1.max(1) as f32)
     }
 
-    fn mouse_move(&mut self) {
+    fn mouse_move(&mut self, lp: LPARAM) {
         if !self.hover {
             self.hover = true;
             win::track_leave(self.hwnd);
             self.tick();
         }
+        if self.press.is_none() {
+            self.point(lp);
+        }
         let (Some(from), Some(pos)) = (self.press, self.pos) else { return };
         let p = win::cursor();
         if self.drag.is_none() && (p.x - from.x).abs() + (p.y - from.y).abs() > 4 && !self.app.cfg().strip.locked {
             self.drag = Some(from.x - pos.0);
-            panel::close();
+            panel::mouse(Mouse::Busy);
             self.paint.set_under(&[]); // в движении подложка от старого места была бы видна
         }
         let Some(dx) = self.drag else { return };

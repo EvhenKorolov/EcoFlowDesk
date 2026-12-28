@@ -1,12 +1,16 @@
 //! Windows: панели задач и мониторы, вывод окна вперёд, автозапуск, прозрачные окна.
 
-use std::{mem::size_of, ptr::null_mut};
+use std::{
+    mem::size_of,
+    ptr::null_mut,
+    sync::atomic::{AtomicIsize, Ordering},
+};
 use crate::theme::Rgb;
 use tiny_skia::Pixmap;
 use windows_sys::{
     core::BOOL,
     Win32::{
-        Foundation::{GetLastError, ERROR_ALREADY_EXISTS, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM},
+        Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM},
         Graphics::Gdi::*,
         System::{LibraryLoader::GetModuleHandleW, Registry::*, SystemInformation::GetLocalTime, Threading::*},
         UI::{HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
@@ -184,13 +188,35 @@ pub fn bring_to_front(h: HWND, on_top: bool) {
     }
 }
 
+static INSTANCE: AtomicIsize = AtomicIsize::new(0);
+
+/// Занимает имя на всю систему; None — оно уже занято.
+fn claim(name: &str) -> Option<isize> {
+    unsafe {
+        let m = CreateMutexW(null_mut(), 0, wide(name).as_ptr());
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            CloseHandle(m);
+            return None;
+        }
+        Some(m as isize)
+    }
+}
+
+/// Перед перезапуском: новая копия не должна принять уходящую за работающую.
+pub fn release_instance() {
+    let m = INSTANCE.swap(0, Ordering::Relaxed);
+    if m != 0 {
+        unsafe { CloseHandle(m as HANDLE) };
+    }
+}
+
 /// true — это первая копия программы. Иначе просит уже запущенную показать окно.
 pub fn single_instance(title: &str) -> bool {
+    if let Some(m) = claim("Local\\EcoFlowDeskSingleInstance") {
+        INSTANCE.store(m, Ordering::Relaxed);
+        return true;
+    }
     unsafe {
-        CreateMutexW(null_mut(), 0, wide("Local\\EcoFlowDeskSingleInstance").as_ptr());
-        if GetLastError() != ERROR_ALREADY_EXISTS {
-            return true;
-        }
         let strip = FindWindowW(wide(crate::strip::CLASS).as_ptr(), null_mut());
         if !strip.is_null() {
             let mut pid = 0;
@@ -373,5 +399,20 @@ impl Layer {
 impl Drop for Layer {
     fn drop(&mut self) {
         self.free();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn instance_name_is_free_after_release() {
+        let name = format!("Local\\EcoFlowDeskTest{}", std::process::id());
+        let first = claim(&name).unwrap();
+        assert!(claim(&name).is_none());
+        INSTANCE.store(first, Ordering::Relaxed);
+        release_instance();
+        assert!(claim(&name).is_some());
     }
 }
