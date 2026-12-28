@@ -7,8 +7,10 @@
 use crate::{
     app::App,
     cloud::{Conn, Snapshot},
-    config,
+    config::{self, Look},
+    history::{Point, STEP},
     paint::num,
+    panel,
     strip_paint::Painter,
     theme::{Palette, Rgb},
     view::{self, Mode, View},
@@ -26,7 +28,7 @@ use std::{
     time::Instant,
 };
 use windows_sys::Win32::{
-    Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
+    Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
     UI::{Controls::WM_MOUSELEAVE, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
 
@@ -35,6 +37,8 @@ pub const CLASS: &str = "EcoFlowDeskStripRs";
 pub const WM_SHOW_MAIN: u32 = WM_APP + 1;
 const WM_REFRESH: u32 = WM_APP + 2;
 pub const MAX_ROWS: usize = 3;
+/// Сколько последних точек истории видно на графике плитки: 30 минут.
+pub const CHART_POINTS: usize = 60;
 const FRAME_MS: u32 = 40; // 25 кадров в секунду, пока есть что двигать
 const FADE: f32 = 0.45;
 const TICK: usize = 1;
@@ -66,6 +70,16 @@ pub struct Cell {
     /// направление блика: 1 — зарядка, −1 — разрядка
     pub dir: i8,
     pub grid: Option<bool>,
+    /// график для вида Tiles
+    pub chart: Chart,
+}
+
+/// Отрезки графика: x и y в долях плитки, y растёт вверх. Между отрезками данных не было.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Chart {
+    pub parts: Vec<Vec<(f32, f32)>>,
+    /// где ноль: от него закрашивается площадь
+    pub zero: f32,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -89,10 +103,13 @@ pub struct StripModel {
     pub named: bool,
     pub labels: bool,
     pub anim: bool,
+    pub look: Look,
+    /// панель задач Windows светлая
+    pub light: bool,
     pub cols: Vec<Col>,
 }
 
-fn column(id: &str, p: &Palette) -> Option<(&'static str, &'static str, Rgb)> {
+pub fn column(id: &str, p: &Palette) -> Option<(&'static str, &'static str, Rgb)> {
     Some(match id {
         "soc" => ("soc", "Заряд", p.done),
         "in" => ("in", "Вход", p.done),
@@ -112,7 +129,7 @@ fn word(t: impl Into<String>, dim: bool) -> Cell {
     Cell { txt: t.into(), dim, ..Default::default() }
 }
 
-fn cell(id: &str, v: Option<&View>, p: &Palette) -> Cell {
+pub fn cell(id: &str, v: Option<&View>, p: &Palette) -> Cell {
     let none = word("—", true);
     let Some(v) = v else { return none };
     let number = |x: Option<f64>, unit, d| x.map_or(none.clone(), |x| Cell { v: Some(x), unit, d, ..Default::default() });
@@ -164,7 +181,7 @@ pub fn soc_color(soc: Option<f64>, p: &Palette) -> Rgb {
 }
 
 /// Без хвоста серийного номера, который EcoFlow добавляет к названию: «DELTA 2-1723» -> «DELTA 2».
-fn short_name(name: &str) -> String {
+pub fn short_name(name: &str) -> String {
     let cut = name.rsplit_once('-').filter(|(a, b)| !a.is_empty() && b.chars().count() == 4 && b.chars().all(char::is_alphanumeric));
     let s = cut.map_or(name, |c| c.0);
     if s.chars().count() <= 22 { s.into() } else { s.chars().take(21).collect::<String>() + "…" }
@@ -203,7 +220,80 @@ pub fn model(snaps: &[Snapshot], main: Option<&str>, cfg: &config::Strip, pal: &
     if let Some(t) = text {
         cols = vec![Col { id: "", label: "", color: None, rows: stations.iter().map(|_| word(t, true)).collect() }];
     }
-    StripModel { stations, named, labels: cfg.labels, anim: cfg.anim, cols }
+    StripModel { stations, named, labels: cfg.labels, anim: cfg.anim, look: cfg.look, light: false, cols }
+}
+
+/// Дописывает к ячейкам графики за последние полчаса; points отдаёт последние точки станции.
+pub fn add_charts(m: &mut StripModel, now: f64, points: impl Fn(&str) -> Vec<Point>) {
+    let pts: Vec<Vec<Point>> = m.stations.iter().map(|s| points(&s.sn)).collect();
+    for col in &mut m.cols {
+        let raw: Vec<_> = col.rows.iter().zip(&pts).map(|(c, p)| series(col.id, c, p, now)).collect();
+        // станции рисуются на одном графике, поэтому и шкала у них общая
+        let top = raw.iter().flatten().map(|p| p.1.abs()).fold(0., f64::max);
+        for (c, r) in col.rows.iter_mut().zip(raw) {
+            c.chart = chart(col.id, r, top, now);
+        }
+    }
+}
+
+/// График одного показателя одной станции.
+pub fn history_chart(id: &str, v: &View, pts: &[Point], now: f64, p: &Palette) -> Chart {
+    let raw = series(id, &cell(id, Some(v), p), pts, now);
+    let top = raw.iter().map(|p| p.1.abs()).fold(0., f64::max);
+    chart(id, raw, top, now)
+}
+
+const SPAN: f64 = CHART_POINTS as f64 * STEP;
+/// Перерыв дольше — значит, программа не работала или станция молчала.
+const GAP: f64 = 4. * STEP;
+
+/// Значения показателя за последние полчаса: (время, число).
+fn series(id: &str, c: &Cell, pts: &[Point], now: f64) -> Vec<(f64, f64)> {
+    let get = |p: &Point| match id {
+        "soc" => p.soc,
+        "in" => p.w_in,
+        "out" => p.w_out,
+        "vin" => p.vin,
+        "hz" => p.hz,
+        "sun" => p.sun,
+        "eta" => p.eta,
+        "temp" => p.tb,
+        "vout" => p.vout,
+        "amp" => p.amp,
+        _ => None,
+    };
+    let mut raw: Vec<(f64, f64)> = pts.iter().filter_map(|p| Some((p.t as f64, get(p)?))).filter(|p| p.0 > now - SPAN && p.0 <= now).collect();
+    // до следующей точки истории линию ведёт текущее значение
+    let last = raw.last().filter(|p| now - p.0 < GAP).map(|p| p.1);
+    if let Some(v) = c.v.or((c.grid == Some(false)).then_some(0.)).or(last) {
+        raw.push((now, v));
+    }
+    raw
+}
+
+/// top — наибольшее значение среди всех станций.
+fn chart(id: &str, raw: Vec<(f64, f64)>, top: f64, now: f64) -> Chart {
+    let (lo, hi) = match id {
+        "soc" => (0., 100.),
+        "vin" | "vout" => (190., 260.),
+        "hz" => (45., 55.),
+        "temp" => (0., 60.),
+        "amp" => (-top.max(2.) * 1.1, top.max(2.) * 1.1),
+        "eta" => (0., top.max(60.) * 1.1),
+        _ => (0., top.max(50.) * 1.1), // пара ватт не должна выглядеть горой
+    };
+    let y = |v: f64| ((v - lo) / (hi - lo)).clamp(0., 1.) as f32;
+    let mut parts: Vec<Vec<(f32, f32)>> = vec![];
+    let mut before = f64::NEG_INFINITY;
+    for (t, v) in raw {
+        if t - before > GAP {
+            parts.push(vec![]);
+        }
+        before = t;
+        parts.last_mut().unwrap().push((((t - now) / SPAN + 1.) as f32, y(v)));
+    }
+    parts.retain(|p| p.len() > 1);
+    Chart { parts, zero: y(0.) }
 }
 
 impl Cell {
@@ -231,6 +321,7 @@ struct Strip {
     hwnd: HWND,
     paint: Painter,
     layer: Layer,
+    probe: Layer,
     size: (i32, i32),
     pos: Option<(i32, i32)>,
     bar: Option<Taskbar>,
@@ -254,6 +345,7 @@ pub fn start(app: Arc<App>) {
                 hwnd,
                 paint: Painter::new(),
                 layer: Layer::new(),
+                probe: Layer::new(),
                 size: (0, 0),
                 pos: None,
                 bar: None,
@@ -305,13 +397,26 @@ impl Strip {
                 if self.drag.take().is_some() {
                     self.remember();
                 } else if press.is_some() {
-                    self.app.open_row(self.row_at(lp));
+                    self.click(lp);
                 }
             }
             WM_RBUTTONUP => self.app.open_row(self.row_at(lp)),
             _ => return false,
         }
         true
+    }
+
+    /// Плитка открывает панель с подробностями, карточка — сразу окно программы.
+    fn click(&self, lp: LPARAM) {
+        let row = self.row_at(lp);
+        let Some(((id, x, w), (left, top))) = self.paint.tile_at(f32::from(lp as i16)).zip(self.pos) else {
+            return self.app.open_row(row);
+        };
+        let Some(st) = self.app.strip_model().stations.into_iter().nth(row).filter(|s| !s.sn.is_empty()) else {
+            return self.app.open_row(row);
+        };
+        let anchor = RECT { left: left + x as i32, top, right: left + (x + w) as i32, bottom: top + self.size.1 };
+        panel::toggle(panel::Ask { sn: st.sn, id, anchor, scale: win::scale_of(self.hwnd) });
     }
 
     fn tick(&mut self) {
@@ -332,9 +437,24 @@ impl Strip {
             self.shown_at = Instant::now();
         }
         self.show(false);
+        if self.sample_bar() {
+            self.show(true);
+        }
         self.animate(self.paint.animated());
         // панель задач тоже «поверх всех» — возвращаемся наверх
         unsafe { SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
+    }
+
+    /// Плитки закрывают то, что под ними, цветом самой панели задач. Его видно у верхнего края панели,
+    /// где нет ни значков, ни полоски. Возвращает, изменился ли он.
+    fn sample_bar(&mut self) -> bool {
+        let row = match (&self.bar, self.pos) {
+            (Some(b), Some((x, _))) if self.drag.is_none() && self.paint.tiled() && b.rect.right - b.rect.left > b.rect.bottom - b.rect.top => {
+                self.probe.grab_row(x, b.rect.top + (2. * b.scale).round() as i32, self.size.0)
+            }
+            _ => vec![],
+        };
+        self.paint.set_under(&row)
     }
 
     fn frame(&mut self) {
@@ -404,8 +524,7 @@ impl Strip {
 
     /// Строка ячейки под курсором = номер станции.
     fn row_at(&self, lp: LPARAM) -> usize {
-        let y = i32::from((lp >> 16) as i16).max(0) as usize;
-        (y * self.paint.rows() / self.size.1.max(1) as usize).min(self.paint.rows() - 1)
+        self.paint.row_at(f32::from((lp >> 16) as i16) / self.size.1.max(1) as f32)
     }
 
     fn mouse_move(&mut self) {
@@ -418,6 +537,8 @@ impl Strip {
         let p = win::cursor();
         if self.drag.is_none() && (p.x - from.x).abs() + (p.y - from.y).abs() > 4 && !self.app.cfg().strip.locked {
             self.drag = Some(from.x - pos.0);
+            panel::close();
+            self.paint.set_under(&[]); // в движении подложка от старого места была бы видна
         }
         let Some(dx) = self.drag else { return };
         // полоска едет за курсором и перескакивает на панель задач того монитора, где курсор
@@ -470,5 +591,20 @@ mod tests {
         assert_eq!((m.cols[1].rows[0].grid, m.cols[1].rows[1].grid), (Some(true), Some(false)));
         assert!(!model(&d[..1], Some(&d[0].sn), &cfg, &pal).named);
         assert_eq!(model(&[], None, &cfg, &pal).cols[0].rows[0].txt, "EcoFlow: не настроено");
+    }
+
+    #[test]
+    fn charts_keep_gaps_and_bounds() {
+        let at = |t: i64, w: f64, a: f64| Point { t, w_in: Some(w), amp: Some(a), ..Default::default() };
+        let pts = [at(100, 9e9, 0.), at(8_300, 500., -4.), at(8_330, 1000., 4.), at(9_900, 0., 0.), at(9_930, 250., -8.), at(9_960, 250., 8.)];
+        let chart = |id, v, now| chart(id, series(id, &Cell { v, ..Default::default() }, &pts, now), 1000., now);
+        let c = chart("in", Some(400.), 9_970.);
+        assert_eq!(c.parts.iter().map(Vec::len).collect::<Vec<_>>(), [2, 4]); // старая точка отброшена, перерыв разрывает линию
+        assert!(c.parts.iter().flatten().all(|p| (0. ..=1.).contains(&p.0) && (0. ..=1.).contains(&p.1)));
+        assert_eq!((c.zero, c.parts[1][3].0), (0., 1.));
+        assert_eq!(chart("amp", None, 9_970.).zero, 0.5);
+        // станция давно молчит — линия не дотягивается до текущего времени
+        assert!(chart("in", None, 10_600.).parts[0].last().unwrap().0 < 0.7);
+        assert!(chart("eta", None, 9_970.).parts.is_empty());
     }
 }

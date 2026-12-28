@@ -127,6 +127,9 @@ pub fn history(sn: &str, now: f64, local_hour: f64) -> Vec<Point> {
                 car: Some(r1(load * 0.03)),
                 tb: Some(r1(26. + w_in / 200. + 0.3 * noise)),
                 ti: Some(r1(38. + load / 25. + w_in / 100.)),
+                vout: Some(r1(230. + noise)),
+                amp: Some(r1((w_in - load) / 52.8)),
+                eta: (w_in != load).then(|| ((if w_in > load { 100. - s } else { s }) / 100. * cap / (w_in - load).abs() * 60.).min(5999.).round()),
             }
         })
         .collect();

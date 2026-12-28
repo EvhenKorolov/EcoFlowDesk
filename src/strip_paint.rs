@@ -1,8 +1,13 @@
-//! Отрисовка полоски: одна ячейка — один показатель. Если станций несколько, ячейка делится на строки.
+//! Отрисовка полоски, вид «Карточки» (вид «Диспетчер задач» — в tiles.rs): одна ячейка — один показатель. Если станций несколько, ячейка делится на строки.
 //!
 //! Фон и текст рисуются только при изменениях, каждый кадр двигаются лишь лёгкие блики поверх них.
 
+mod tiles;
+
+pub use tiles::plot;
+
 use crate::{
+    config::Look,
     paint::*,
     strip::{Cell, Fx, StripModel, MAX_ROWS},
     theme::{Palette, Rgb},
@@ -55,6 +60,8 @@ pub struct Painter {
     slots: Vec<Slot>,
     bg: Option<Pixmap>,
     text: Option<Pixmap>,
+    /// цвет панели задач под каждым столбцом плиток; пусто — просвечивает то, что под ними
+    under: Vec<Rgb>,
     strings: Vec<(String, bool, &'static str)>,
     masks: HashMap<u32, Mask>,
     tweens: HashMap<(&'static str, String), Tween>,
@@ -78,6 +85,7 @@ impl Painter {
             slots: vec![],
             bg: None,
             text: None,
+            under: vec![],
             strings: vec![],
             masks: HashMap::new(),
             tweens: HashMap::new(),
@@ -93,6 +101,15 @@ impl Painter {
     pub fn rows(&self) -> usize {
         self.model.as_ref().map_or(1, |m| m.stations.len().clamp(1, MAX_ROWS))
     }
+    /// Номер строки на высоте y (доля высоты полоски).
+    pub fn row_at(&self, y: f32) -> usize {
+        let n = self.rows();
+        let part = if self.tiled() { self.tiles_text(n) } else { 1. };
+        ((y.max(0.) / part * n as f32) as usize).min(n - 1)
+    }
+    pub fn tiled(&self) -> bool {
+        self.model.as_ref().is_some_and(|m| m.look == Look::Tiles)
+    }
     pub fn anim(&self) -> bool {
         self.model.as_ref().is_some_and(|m| m.anim)
     }
@@ -100,7 +117,7 @@ impl Painter {
     pub fn animated(&self) -> bool {
         let t = self.now();
         self.anim()
-            && (self.model.iter().any(|m| m.stations.iter().any(|s| s.online))
+            && (self.model.iter().any(|m| m.look == Look::Cards && m.stations.iter().any(|s| s.online))
                 || self.tweens.values().any(|w| t - w.t < TWEEN)
                 || self.flash.values().any(|f| t - f.0 < FLASH))
     }
@@ -129,10 +146,11 @@ impl Painter {
         self.tweens = keep;
         let same = self.s == scale && self.h == (height * scale).round() && self.hover == hover && self.pal == pal;
         let cols = |m: &StripModel| m.cols.iter().map(|c| (c.id, c.color)).collect::<Vec<_>>();
-        let shape = |m: &StripModel| (m.stations.len(), m.labels, m.named, cols(m));
+        let shape = |m: &StripModel| (m.stations.len(), m.labels, m.named, m.look, m.light, cols(m));
         let same = same && self.model.as_ref().is_some_and(|m| shape(m) == shape(&model));
         (self.pal, self.s, self.h, self.margin, self.hover) = (pal, scale, (height * scale).round(), (2. * scale).round(), hover);
-        let slots = self.layout(&model);
+        let tiles = model.look == Look::Tiles;
+        let slots = if tiles { self.tiles_layout(&model) } else { self.layout(&model) };
         self.model = Some(model);
         if !same || slots != self.slots {
             self.slots = slots;
@@ -140,7 +158,7 @@ impl Painter {
             self.size = (right + self.px(3.), self.h + 2. * self.margin);
             self.masks.clear();
             self.text = None;
-            self.bg = Some(self.draw_bg());
+            self.bg = (!tiles).then(|| self.draw_bg());
         }
     }
 
@@ -322,6 +340,9 @@ impl Painter {
         }
         let dt = (t - self.last).clamp(0., 0.2);
         self.last = t;
+        if self.tiled() {
+            return self.tiles_frame(t);
+        }
         self.draw_text(t);
         let mut img = self.bg.clone().unwrap();
         for k in 0..self.slots.len() {
@@ -520,6 +541,35 @@ pub fn icon(p: &mut Pixmap, kind: &str, x: f32, y: f32, size: f32, c: Rgb) {
             for q in [5.5, 10.5] {
                 let a = at((q, 8.));
                 circle(p, a.0, a.1, 1.2 * k, &ink);
+            }
+        }
+        "usb" => {
+            polyline(p, map(&[(8., 1.6), (8., 13.)]), w, &ink);
+            polyline(p, map(&[(3.6, 6.), (3.6, 8.2), (8., 10.8)]), w, &ink);
+            polyline(p, map(&[(12.4, 4.6), (12.4, 6.6), (8., 9.2)]), w, &ink);
+            polygon(p, &map(&[(8., 0.4), (10.2, 3.6), (5.8, 3.6)]), &ink);
+            for (q, r) in [((8., 13.6), 1.9), ((3.6, 5.6), 1.4), ((12.4, 4.4), 1.4)] {
+                let a = at(q);
+                circle(p, a.0, a.1, r * k, &ink);
+            }
+        }
+        "car" => {
+            // гнездо прикуривателя: кольцо с контактом
+            let a = at((8., 8.));
+            ring(p, a.0, a.1, 6. * k, w, &ink);
+            circle(p, a.0, a.1, 2. * k, &ink);
+        }
+        "window" => {
+            let a = at((1.4, 2.4));
+            stroke_round(p, a.0, a.1, 13.2 * k, 11.2 * k, 2.4 * k, 1.3 * k, &ink);
+            polyline(p, map(&[(2., 6.), (14., 6.)]), 1.3 * k, &ink);
+        }
+        "gear" => {
+            let a = at((8., 8.));
+            ring(p, a.0, a.1, 4.4 * k, 1.5 * k, &ink);
+            for i in 0..8 {
+                let (s, c) = (i as f32 * PI / 4.).sin_cos();
+                polyline(p, map(&[(8. + 5.4 * c, 8. + 5.4 * s), (8. + 6.6 * c, 8. + 6.6 * s)]), 1.7 * k, &ink);
             }
         }
         "amp" => polyline(p, map(&[(1.5, 8.), (4.5, 8.), (6.4, 3.), (9.4, 13.), (11.4, 8.), (14.5, 8.)]), w, &ink),

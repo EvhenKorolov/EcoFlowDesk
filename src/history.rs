@@ -24,6 +24,10 @@ pub struct Point {
     pub car: Option<f64>,
     pub tb: Option<f64>,
     pub ti: Option<f64>,
+    /// напряжение розеток, ток батареи и минуты до полной или до разряда — для графиков на полоске
+    pub vout: Option<f64>,
+    pub amp: Option<f64>,
+    pub eta: Option<f64>,
 }
 
 pub fn r1(x: f64) -> f64 {
@@ -65,13 +69,16 @@ impl History {
             w_out: avg(&|v| Some(v.w_out)),
             soc: last.soc.map(|x| (x * 100.).round() / 100.),
             vin: avg(&|v| v.ac_in.v),
-            hz: avg(&|v| v.ac_in.hz),
+            hz: avg(&|v| v.grid_hz().map(|x| x.0)),
             sun: avg(&|v| v.solar.w),
             ac: avg(&|v| v.ac_out.w),
             usb: avg(&|v| Some(v.usb_a + v.usb_c)),
             car: avg(&|v| v.car.w),
             tb: last.battery.temp,
             ti: last.temps.inv.map(r1),
+            vout: avg(&|v| v.ac_out.v),
+            amp: avg(&|v| v.battery.a),
+            eta: last.minutes.map(f64::round),
         };
         self.load([p]);
         self.t = now;

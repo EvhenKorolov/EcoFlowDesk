@@ -1,6 +1,7 @@
 //! Windows: панели задач и мониторы, вывод окна вперёд, автозапуск, прозрачные окна.
 
 use std::{mem::size_of, ptr::null_mut};
+use crate::theme::Rgb;
 use tiny_skia::Pixmap;
 use windows_sys::{
     core::BOOL,
@@ -57,6 +58,11 @@ pub fn work_area(h: HWND) -> RECT {
 }
 
 /// Видна ли на каком-нибудь мониторе область под заголовок окна.
+/// То же для монитора, на котором находится прямоугольник.
+pub fn work_area_at(r: &RECT) -> RECT {
+    monitor_info(unsafe { MonitorFromRect(r, MONITOR_DEFAULTTONEAREST) }).monitorInfo.rcWork
+}
+
 pub fn on_screen(x: i32, y: i32, w: i32) -> bool {
     let r = RECT { left: x + 40, top: y, right: x + w - 40, bottom: y + 30 };
     unsafe { !MonitorFromRect(&r, MONITOR_DEFAULTTONULL).is_null() }
@@ -229,6 +235,14 @@ pub fn autostart_enabled() -> bool {
     unsafe { RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), RRF_RT_REG_SZ, null_mut(), null_mut(), null_mut()) == 0 }
 }
 
+/// Светлая ли панель задач: этот выбор Windows не зависит от темы программы.
+pub fn taskbar_light() -> bool {
+    let (key, name) = (wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"), wide("SystemUsesLightTheme"));
+    let (mut v, mut len) = (0u32, 4u32);
+    let r = unsafe { RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), RRF_RT_REG_DWORD, null_mut(), (&raw mut v).cast(), &mut len) };
+    r == 0 && v != 0
+}
+
 // ---------------------------------------------------------------- прозрачные окна
 pub type WndProc = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT;
 
@@ -326,6 +340,23 @@ impl Layer {
         let (at, zero) = (POINT { x: pos.0, y: pos.1 }, POINT { x: 0, y: 0 });
         let size = SIZE { cx: img.width() as i32, cy: img.height() as i32 };
         unsafe { UpdateLayeredWindow(h, null_mut(), &at, &size, self.dc, &zero, 0, &blend, ULW_ALPHA) as BOOL };
+    }
+
+    /// Цвета ряда из w пикселей на экране; пусто, если экран прочитать не удалось.
+    pub fn grab_row(&mut self, x: i32, y: i32, w: i32) -> Vec<Rgb> {
+        if w <= 0 || !self.fit((w as u32, 1)) {
+            return vec![];
+        }
+        unsafe {
+            let screen = GetDC(null_mut());
+            let ok = BitBlt(self.dc, 0, 0, w, 1, screen, x, y, SRCCOPY) != 0;
+            ReleaseDC(null_mut(), screen);
+            GdiFlush();
+            if !ok {
+                return vec![];
+            }
+            std::slice::from_raw_parts(self.bits, w as usize * 4).chunks(4).map(|c| Rgb(c[2], c[1], c[0])).collect()
+        }
     }
 
     fn free(&mut self) {

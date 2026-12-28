@@ -11,6 +11,7 @@ mod config;
 mod demo;
 mod history;
 mod paint;
+mod panel;
 mod proto;
 mod strip;
 mod strip_paint;
@@ -94,6 +95,7 @@ fn main() {
         }
     };
     strip::start(app.clone());
+    panel::start(app.clone());
     toast::start(app);
 
     events.run(move |event, _, flow| {

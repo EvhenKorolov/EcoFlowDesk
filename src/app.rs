@@ -2,10 +2,10 @@
 
 use crate::{
     cloud::{Account, Cloud, Conn, Device, Snapshot},
-    config::{self, Config},
+    config::{self, Config, Look},
     demo::{self, Demo},
     history::{History, Point, POINTS, STEP},
-    now,
+    now, panel,
     strip::{self, StripModel},
     theme::Palette,
     toast::{Kind, Toast},
@@ -265,7 +265,35 @@ impl App {
 
     pub fn strip_model(&self) -> StripModel {
         let main = self.main().map(|s| s.sn);
-        strip::model(&self.strip_stations(), main.as_deref(), &self.cfg().strip, &self.palette())
+        let mut m = strip::model(&self.strip_stations(), main.as_deref(), &self.cfg().strip, &self.palette());
+        if m.look == Look::Tiles {
+            m.light = win::taskbar_light();
+            strip::add_charts(&mut m, now(), |sn| self.recent(sn));
+        }
+        m
+    }
+
+    /// Содержимое панели над плиткой; None — станции или данных нет.
+    pub fn panel(&self, sn: &str, id: &str) -> Option<panel::Content> {
+        let s = self.snapshots().into_iter().find(|s| s.sn == sn)?;
+        let v = view::build(&s.data, &s.sn, &s.name)?;
+        let (pal, pts) = (self.palette(), self.recent(&s.sn));
+        let chart = strip::history_chart(id, &v, &pts, now(), &pal);
+        panel::content(id, strip::short_name(&s.name), s.status == Conn::Online, &v, chart, &pal)
+    }
+
+    /// Последние точки истории для графиков полоски и панели.
+    fn recent(&self, sn: &str) -> Vec<Point> {
+        let hist = self.hist.lock().unwrap();
+        hist.get(sn).map(|h| h.points.iter().rev().take(strip::CHART_POINTS).rev().cloned().collect()).unwrap_or_default()
+    }
+
+    /// Открывает окно на станции sn.
+    pub fn open_station(&self, sn: &str) {
+        if !sn.is_empty() {
+            self.select(sn);
+        }
+        self.send(Cmd::Show { settings: false });
     }
 
     /// Щелчок по полоске открывает окно на той станции, по строке которой щёлкнули.

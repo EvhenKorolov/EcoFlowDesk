@@ -582,6 +582,9 @@ function buildBarPane() {
   $('barPane').innerHTML = `
     <p class="hint">Полоска с показателями поверх панели задач. Перетащите её мышью вдоль панели куда удобно — место запомнится и сохранится после перезагрузки Windows. Щелчок открывает окно.</p>
     <div class="checks">${sw('strip.enabled', 'Показывать на панели задач', st.enabled !== false)}${sw('strip.labels', 'Подписи у значений', st.labels !== false)}${sw('strip.locked', 'Закрепить на месте', !!st.locked)}${sw('strip.anim', 'Анимация', st.anim !== false)}</div>
+    <div class="sub-h">Вид полоски</div>
+    <div class="tabs" id="stripLook">${[['cards', 'Карточки'], ['tiles', 'Диспетчер задач']].map(([id, n]) => `<button type="button" data-look="${id}" class="${(st.look || 'cards') === id ? 'active' : ''}">${n}</button>`).join('')}</div>
+    <p class="hint" style="margin-top:8px">«Диспетчер задач» — плитки в цвет панели задач с графиком за полчаса, щелчок по плитке открывает панель с подробностями. Цвет текста подстраивается под светлую или тёмную панель задач.</p>
     <div id="stripDevs"></div>
     <div class="sub-h">Что выводить</div>
     <div class="checks">${STRIP_METRICS.map(([id, n]) => `<label class="check"><input type="checkbox" data-item="${id}" ${items.includes(id) ? 'checked' : ''}><span class="box"></span>${n}</label>`).join('')}</div>
@@ -611,6 +614,10 @@ function buildBarPane() {
     const on = new Set([...$('barPane').querySelectorAll('input[data-item]:checked')].map(x => x.dataset.item));
     cfg.strip.items = STRIP_METRICS.map(([id]) => id).filter(id => on.has(id));
     api.save_prefs({ strip: { items: cfg.strip.items } });
+  });
+  $('stripLook').querySelectorAll('button').forEach(b => b.onclick = () => {
+    cfg.strip.look = b.dataset.look; api.save_prefs({ strip: { look: cfg.strip.look } });
+    $('stripLook').querySelectorAll('button').forEach(x => x.classList.toggle('active', x === b));
   });
   buildStripDevices();
   $('stripReset').onclick = () => api.save_prefs({ strip: { reset_pos: true } });

@@ -8,10 +8,22 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// Вид полоски на панели задач.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Look {
+    /// плотные карточки с иконками и анимацией
+    #[default]
+    Cards,
+    /// плитки в цвет панели задач с графиком, как у диспетчера задач
+    Tiles,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct Strip {
     pub enabled: bool,
+    pub look: Look,
     pub items: Vec<String>,
     pub labels: bool,
     /// отступ правого края от правого края панели задач, логические px; None — у часов
@@ -26,6 +38,7 @@ impl Default for Strip {
     fn default() -> Self {
         Self {
             enabled: true,
+            look: Look::default(),
             items: ["soc", "in", "out", "vin"].map(String::from).into(),
             labels: true,
             offset: None,
@@ -209,13 +222,16 @@ mod tests {
     fn old_and_broken_settings() {
         let m: Map<String, Value> = serde_json::from_str(
             r#"{"email":"a@b","x":104,"y":null,"range":"abc","theme":"sand","unknown":1,
-            "strip":{"right":null,"y":null,"items":["soc","hz"],"labels":5,"offset":12.5},"notify":{"grid":false}}"#,
+            "strip":{"right":null,"y":null,"items":["soc","hz"],"labels":5,"look":"нет такого","offset":12.5},"notify":{"grid":false}}"#,
         )
         .unwrap();
         let c = merge(&Config::default(), &m);
         assert_eq!((c.email.as_str(), c.x, c.y, c.range, c.theme.as_str()), ("a@b", Some(104), None, 6, "sand"));
         assert_eq!((c.strip.items.len(), c.strip.labels, c.strip.offset, c.strip.enabled), (2, true, Some(12.5), true));
         assert_eq!((c.notify.grid, c.notify.sound), (false, true));
+        assert_eq!(c.strip.look, Look::Cards);
+        let m: Map<String, Value> = serde_json::from_str(r#"{"strip":{"look":"tiles"}}"#).unwrap();
+        assert_eq!(merge(&c, &m).strip.look, Look::Tiles);
     }
 
     #[test]
