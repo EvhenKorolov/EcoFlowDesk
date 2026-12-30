@@ -106,6 +106,9 @@ pub fn capacity_of(sn: &str, name: &str) -> N {
     CAPACITIES.iter().find(|c| name.contains(c.0)).map(|c| c.1)
 }
 
+/// С этого числа минут (около 99 ч) станция шлёт не время, а «не знаю»: 5999, а DELTA 2 — ещё 5939 и 5938.
+const UNKNOWN_MINUTES: f64 = 5900.;
+
 pub fn build(d: &Flat, sn: &str, name: &str) -> Option<View> {
     if d.is_empty() {
         return None;
@@ -124,7 +127,7 @@ pub fn build(d: &Flat, sn: &str, name: &str) -> Option<View> {
     };
     // станция не прислала время или прислала «бесконечность» — считаем по энергии и мощности
     v.minutes = match v.mode {
-        Mode::Charging | Mode::Discharging => station.filter(|m| *m > 0. && *m < 5999.).or_else(|| estimate(&v)),
+        Mode::Charging | Mode::Discharging => station.filter(|m| *m > 0. && *m < UNKNOWN_MINUTES).or_else(|| estimate(&v)),
         _ => None,
     };
     Some(v)
@@ -489,6 +492,18 @@ mod tests {
             ("bms_bmsStatus.amp", -1010.), ("mppt.inVol", 1994.), ("mppt.inWatts", 0.)]), "R331X", "").unwrap();
         assert_eq!((v.mode, v.minutes, v.energy_wh), (Mode::Discharging, Some(562.), Some(781.)));
         assert_eq!((v.ac_in.a, v.solar.v, v.battery.a), (Some(0.), None, Some(-1.01)));
+    }
+
+    /// Живая DELTA 2 при 31 % и 77 Вт присылала 5938 минут, и окно показывало четверо суток.
+    #[test]
+    #[rustfmt::skip]
+    fn delta2_unknown_time_is_estimated() {
+        let mut d = flat(&[("bms_bmsStatus.f32ShowSoc", 31.17), ("pd.wattsInSum", 0.), ("pd.wattsOutSum", 77.), ("bms_emsStatus.minDsgSoc", 4.),
+            ("bms_emsStatus.chgRemainTime", 5939.), ("bms_emsStatus.dsgRemainTime", 5938.), ("pd.remainTime", -5938.)]);
+        let v = build(&d, "R331X", "").unwrap();
+        assert_eq!((v.mode, v.minutes.map(f64::round)), (Mode::Discharging, Some(217.)));
+        d.insert("bms_emsStatus.dsgRemainTime".into(), 210.); // настоящее время станции важнее расчёта
+        assert_eq!(build(&d, "R331X", "").unwrap().minutes, Some(210.));
     }
 
     #[test]
