@@ -83,6 +83,9 @@ fn main() {
         return;
     }
     start_log(has("--debug"));
+    if !demo {
+        win::sync_installed_version(env!("CARGO_PKG_VERSION"));
+    }
 
     let events: EventLoop<Cmd> = EventLoopBuilder::with_user_event().build();
     let proxy = Mutex::new(events.create_proxy());

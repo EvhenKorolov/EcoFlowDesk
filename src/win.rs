@@ -261,6 +261,37 @@ pub fn autostart_enabled() -> bool {
     unsafe { RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), RRF_RT_REG_SZ, null_mut(), null_mut(), null_mut()) == 0 }
 }
 
+/// Запись установщика в списке программ Windows, AppId из installer.iss.
+const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{6B0E5C1D-3F5A-4C0B-9E0B-2D7A1F4C8E35}_is1";
+
+/// После автообновления в списке программ Windows осталась бы версия установщика. Копию без установки не трогает.
+pub fn sync_installed_version(version: &str) {
+    let Some(dir) = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.to_path_buf())) else { return };
+    let (key, place, name) = (wide(UNINSTALL_KEY), wide("InstallLocation"), wide("DisplayVersion"));
+    let mut buf = [0u16; 1024];
+    let mut len = size_of::<[u16; 1024]>() as u32;
+    unsafe {
+        if RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), place.as_ptr(), RRF_RT_REG_SZ, null_mut(), buf.as_mut_ptr().cast(), &mut len) != 0 {
+            return;
+        }
+        let text = String::from_utf16_lossy(&buf[..buf.iter().position(|c| *c == 0).unwrap_or(0)]);
+        if !same_dir(&text, &dir) {
+            return;
+        }
+        let mut k = null_mut();
+        if RegOpenKeyExW(HKEY_CURRENT_USER, key.as_ptr(), 0, KEY_SET_VALUE, &mut k) == 0 {
+            let v = wide(version);
+            RegSetValueExW(k, name.as_ptr(), 0, REG_SZ, v.as_ptr().cast(), (v.len() * 2) as u32);
+            RegCloseKey(k);
+        }
+    }
+}
+
+fn same_dir(text: &str, dir: &std::path::Path) -> bool {
+    let norm = |s: &str| s.trim_end_matches('\\').to_lowercase();
+    !text.is_empty() && norm(text) == norm(&dir.to_string_lossy())
+}
+
 /// Светлая ли панель задач: этот выбор Windows не зависит от темы программы.
 pub fn taskbar_light() -> bool {
     let (key, name) = (wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"), wide("SystemUsesLightTheme"));
@@ -405,6 +436,13 @@ impl Drop for Layer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn installed_copy_is_recognized() {
+        let dir = std::path::Path::new(r"C:\Programs\EcoFlow Desk");
+        assert!(same_dir(r"c:\programs\EcoFlow Desk\", dir));
+        assert!(!same_dir(r"C:\Downloads\", dir) && !same_dir("", dir));
+    }
 
     #[test]
     fn instance_name_is_free_after_release() {

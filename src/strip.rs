@@ -36,6 +36,8 @@ pub const CLASS: &str = "EcoFlowDeskStripRs";
 /// Вторая копия программы просит первую показать окно.
 pub const WM_SHOW_MAIN: u32 = WM_APP + 1;
 const WM_REFRESH: u32 = WM_APP + 2;
+/// Установщик просит выйти (installer.iss), чтобы заменить или удалить exe.
+const WM_EXIT: u32 = WM_APP + 3;
 pub const MAX_ROWS: usize = 3;
 /// Сколько последних точек истории видно на графике плитки: 30 минут.
 pub const CHART_POINTS: usize = 60;
@@ -385,6 +387,7 @@ impl Strip {
             WM_TIMER if wp == FRAME => self.frame(),
             WM_TIMER | WM_REFRESH => self.tick(),
             WM_SHOW_MAIN => self.app.send(Cmd::Show { settings: false }),
+            WM_EXIT => self.app.send(Cmd::Quit),
             WM_LBUTTONDOWN => {
                 self.press = Some(win::cursor());
                 unsafe { SetCapture(self.hwnd) };
